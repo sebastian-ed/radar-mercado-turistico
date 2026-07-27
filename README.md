@@ -1,73 +1,83 @@
-# Radar de Mercado Turístico — versión segmentada
+# Radar de Mercado Turístico — Constructor de subwebs V2
 
-Aplicación estática para investigación de mercado en turismo. La primera subweb incluida está orientada a **agentes y agencias de viajes**. La arquitectura permite incorporar nuevos segmentos sin duplicar repositorios ni bases de datos.
+Esta versión transforma la aplicación en una plataforma centralizada de investigación de mercado. Las subwebs se crean, duplican, configuran y publican desde `admin.html`. Después de la instalación inicial no es necesario editar el código para incorporar nuevos segmentos.
+
+## Funciones principales
+
+### Constructor desde el panel administrador
+
+- Crear una subweb nueva desde una estructura básica.
+- Duplicar cualquier cuestionario existente para usarlo como plantilla.
+- Definir nombre, descripción, portada, colores, textos y mensajes.
+- Publicar o mantener una subweb como borrador.
+- Vista previa privada de borradores.
+- Crear, editar, activar, reordenar, duplicar y eliminar secciones.
+- Crear, editar, activar, reordenar, duplicar y eliminar preguntas.
+- Tipos de pregunta disponibles:
+  - texto corto;
+  - texto largo;
+  - email;
+  - teléfono;
+  - número;
+  - selección única;
+  - selección múltiple;
+  - escala numérica;
+  - casilla de aceptación.
+- Configurar opciones, ayudas, obligatoriedad, límites y campos visibles en la tabla.
+- Eliminar una subweb con confirmación por frase.
+
+### Respuestas y análisis
+
+- Todas las respuestas se guardan en una sola base, identificadas por `segment_slug`.
+- Cada subweb mantiene sus preguntas y respuestas separadas.
+- Métricas por segmento.
+- Filtros por texto y fecha.
+- Gráficos dinámicos para preguntas cerradas.
+- Detalle completo de cada respuesta.
+- Exportación CSV y PDF.
+- Eliminación individual de respuestas.
 
 ## Enlaces
 
-- Encuesta de agencias: `index.html?segmento=agencias-viajes`
 - Panel administrador: `admin.html`
+- Directorio público opcional: `index.html`
+- Ejemplo de subweb: `index.html?segmento=agencias-viajes`
 
-Al publicarlo en GitHub Pages, el formato será:
+El panel genera y copia automáticamente los enlaces. No tenés que escribirlos manualmente.
 
-- `https://TU-USUARIO.github.io/TU-REPO/index.html?segmento=agencias-viajes`
-- `https://TU-USUARIO.github.io/TU-REPO/admin.html`
+## Instalación o actualización
 
-## Qué incluye
-
-- Cuestionario específico para agentes y agencias de viajes.
-- Preguntas sobre captación, conversión, cotización, seguimiento, márgenes, proveedores, tareas repetitivas, pagos, postventa, marketing, estacionalidad y fidelización.
-- Captura de problema crítico, solución actual, costo del problema y resultado esperado.
-- Urgencia, impacto, disposición a invertir, rango y plazo.
-- Panel privado con filtros, métricas, gráficos, ranking de oportunidades, palabras frecuentes y respuestas individuales.
-- Exportación CSV y PDF.
-- Eliminación segura mediante frase de confirmación.
-- Editor de textos, preguntas y opciones desde el panel.
-- Enlace público copiable desde el administrador.
-- Base preparada para separar respuestas por `segment_slug`.
-
-## Instalación
-
-1. Abrí el proyecto Supabase usado por la app.
+1. Abrí Supabase.
 2. Ingresá en **SQL Editor**.
-3. Ejecutá completo `supabase_schema.sql`.
-4. En **Authentication → Users**, creá un usuario administrador con email y contraseña.
-5. Verificá `config.js`. El ZIP conserva la URL y anon key públicas del proyecto adjunto.
-6. Subí todos los archivos a la raíz del repositorio de GitHub.
-7. En GitHub: **Settings → Pages → Deploy from a branch → main / root**.
+3. Ejecutá completo `ACTUALIZAR_SUPABASE.sql`.
+4. Verificá que exista al menos un usuario administrador en **Authentication → Users**.
+5. Subí todos los archivos del ZIP a la raíz del repositorio de GitHub.
+6. Confirmá que GitHub Pages publique la rama `main` desde la carpeta raíz.
+7. Ingresá a `admin.html` y comenzá a crear segmentos.
 
-Las tablas nuevas son:
+El SQL es idempotente: sirve tanto para una instalación nueva como para actualizar la primera versión. Si encuentra respuestas de la tabla anterior, intenta migrarlas a la estructura dinámica sin eliminar el origen.
 
-- `market_research_responses`
-- `market_survey_configs`
+## Flujo recomendado para crear un segmento
 
-No se modifican las tablas de la app anterior.
+1. Presioná **Nueva subweb**.
+2. Escribí el nombre y el slug.
+3. Elegí empezar desde cero o duplicar otra subweb.
+4. Editá la portada y el cuestionario.
+5. Usá **Vista previa** mientras esté en borrador.
+6. Activá **Publicada** y guardá.
+7. Copiá el enlace desde el panel y compartilo únicamente con el segmento correspondiente.
 
-## Cómo agregar otra subweb
+## Estructura de datos
 
-La aplicación usa un registro central en `segment-config.js`.
+- `market_survey_configs`: segmentos y configuración completa de cada subweb.
+- `market_survey_responses`: respuestas dinámicas en formato JSON, separadas por segmento.
 
-Para agregar, por ejemplo, guías de turismo:
-
-1. Duplicá la configuración `AGENCIES_CONFIG` y renombrala como `GUIDES_CONFIG`.
-2. Cambiá `segment.slug` a `guias-turismo`.
-3. Adaptá textos, campos y opciones al segmento.
-4. Agregá el segmento en `SEGMENT_REGISTRY`.
-5. Agregá la configuración en `DEFAULT_SEGMENT_CONFIGS`.
-6. El enlace quedará: `index.html?segmento=guias-turismo`.
-
-La respuesta conservará automáticamente el segmento y el panel podrá filtrarla por separado.
-
-## Recomendación de investigación
-
-No envíes el mismo cuestionario a todos los perfiles. Conservá la infraestructura centralizada, pero formulá preguntas específicas para cada segmento. Un guía, una agencia y un licenciado en turismo pueden compartir problemas generales, pero no tienen el mismo trabajo, poder de compra ni lenguaje operativo.
-
-La encuesta está ordenada para reducir sesgo: primero pregunta por problemas y costos; recién después muestra posibles formatos de solución.
+La versión anterior usaba campos fijos. Esta versión usa una estructura dinámica para que cada público pueda tener preguntas realmente diferentes sin modificar HTML, JavaScript ni SQL en cada alta.
 
 ## Seguridad
 
-- Cualquier visitante puede enviar una respuesta.
-- Solo usuarios autenticados pueden leer o eliminar respuestas.
-- La configuración visible es pública porque la encuesta necesita cargarla.
-- Solo usuarios autenticados pueden editar la configuración.
-
-Para campañas masivas conviene sumar CAPTCHA o rate limiting en una fase posterior.
+- Los visitantes solo pueden leer subwebs publicadas.
+- Los borradores solo se pueden previsualizar con una sesión administrativa activa.
+- Cualquier visitante puede enviar respuestas a una subweb publicada.
+- Solo usuarios autenticados pueden crear, editar o eliminar subwebs y consultar respuestas.
+- La anon key de Supabase es pública por diseño; la protección depende de las políticas RLS incluidas en el SQL.

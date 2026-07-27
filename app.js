@@ -1,178 +1,269 @@
+const U = window.SurveyUtils;
 let supabaseClient = null;
-let segmentSlug = 'agencias-viajes';
+let segmentRecord = null;
 let surveyConfig = null;
-const U = window.SegmentConfigUtils;
 
-function isConfigured() {
-  const cfg = window.APP_CONFIG || {};
-  return /^https:\/\/.+\.supabase\.co$/.test(cfg.supabaseUrl || '') && String(cfg.supabaseAnonKey || '').length > 20;
-}
-function initSupabase() {
-  if (!isConfigured() || !window.supabase) return null;
-  return window.supabase.createClient(window.APP_CONFIG.supabaseUrl, window.APP_CONFIG.supabaseAnonKey);
-}
 async function init() {
-  segmentSlug = new URLSearchParams(location.search).get('segmento') || 'agencias-viajes';
-  const base = window.DEFAULT_SEGMENT_CONFIGS?.[segmentSlug];
-  if (!base) {
-    document.getElementById('surveyForm').classList.add('d-none');
-    const alert = document.getElementById('invalidSegment');
-    alert.classList.remove('d-none');
-    alert.innerHTML = `<strong>Segmento no disponible.</strong> El enlace recibido no corresponde a un cuestionario activo.`;
+  try {
+    const cfg = window.APP_CONFIG || {};
+    if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) throw new Error('Falta configurar Supabase en config.js.');
+    supabaseClient = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+    const slug = new URLSearchParams(location.search).get('segmento');
+    if (!slug) await renderDirectory();
+    else await loadSurvey(slug, new URLSearchParams(location.search).get('preview') === '1');
+  } catch (error) {
+    console.error(error);
+    showState('notFoundSection');
+    setText('notFoundTitle', 'No se pudo cargar la aplicación');
+    setText('notFoundText', error.message || 'Revisá la configuración de Supabase.');
+  }
+}
+
+async function renderDirectory() {
+  const { data, error } = await supabaseClient
+    .from('market_survey_configs')
+    .select('segment_slug,name,short_name,description,content,sort_order')
+    .eq('is_published', true)
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+  showState('directorySection');
+  const fallback = window.DEFAULT_SURVEY_TEMPLATE.page;
+  setText('directoryTitle', fallback.directoryTitle);
+  setText('directoryText', fallback.directoryText);
+  const grid = document.getElementById('directoryGrid');
+  if (!data?.length) {
+    grid.innerHTML = '<div class="col-12"><div class="empty-state"><h2 class="h5">No hay subwebs publicadas</h2><p class="mb-0">Ingresá al panel administrador para crear y publicar la primera.</p></div></div>';
     return;
   }
-  surveyConfig = U.clone(base);
-  supabaseClient = initSupabase();
-  if (!supabaseClient) document.getElementById('configAlert').classList.remove('d-none');
-  if (supabaseClient) await loadRemoteConfig();
-  applyContent();
-  bindEvents();
+  grid.innerHTML = data.map(item => {
+    const page = item.content?.page || {};
+    return `<div class="col-md-6 col-xl-4"><a class="directory-card" href="index.html?segmento=${U.escapeAttr(item.segment_slug)}">
+      <span class="directory-icon"><i class="bi bi-ui-checks-grid"></i></span>
+      <h2>${U.escapeHtml(item.name || item.short_name || item.segment_slug)}</h2>
+      <p>${U.escapeHtml(item.description || page.heroLead || 'Relevamiento específico del segmento.')}</p>
+      <span class="directory-link">Abrir cuestionario <i class="bi bi-arrow-right"></i></span>
+    </a></div>`;
+  }).join('');
 }
-async function loadRemoteConfig() {
-  try {
-    const { data, error } = await supabaseClient.from('market_survey_configs').select('content').eq('segment_slug', segmentSlug).maybeSingle();
-    if (error) throw error;
-    if (data?.content && Object.keys(data.content).length) surveyConfig = U.mergeDeep(surveyConfig, data.content);
-  } catch (error) {
-    console.warn('No se pudo cargar configuración remota:', error.message);
-    document.getElementById('configAlert').classList.remove('d-none');
+
+async function loadSurvey(slug, preview = false) {
+  let query = supabaseClient.from('market_survey_configs').select('*').eq('segment_slug', slug);
+  if (!preview) query = query.eq('is_published', true);
+  const { data, error } = await query.maybeSingle();
+  if (error) throw error;
+  if (!data) {
+    showState('notFoundSection');
+    return;
   }
-}
-function applyContent() {
-  const p = surveyConfig.page;
-  document.title = p.documentTitle;
-  setAttr('metaDescription', 'content', p.metaDescription);
-  setText('navBrand', p.appName); setText('navAdminLink', p.navAdminLabel);
-  setText('heroEyebrow', p.eyebrow); setText('heroTitle', p.heroTitle); setText('heroLead', p.heroLead);
-  document.getElementById('heroBadges').innerHTML = (p.badges || []).map(label => `<span class="badge badge-soft">${escapeHtml(label)}</span>`).join('');
-  setText('briefTitle', p.briefTitle); setText('briefText', p.briefText); setText('briefFootnote', p.briefFootnote);
-  setText('footerLeft', p.footerLeft); setText('footerRight', p.footerRight);
-  setText('submitTitle', p.submitTitle); setText('submitHelp', p.submitHelp); setText('submitBtnText', p.submitButton);
-
-  (surveyConfig.sections || []).forEach(section => {
-    const el = document.querySelector(`[data-section-id="${cssEscape(section.id)}"]`);
-    if (!el) return;
-    el.querySelector('span').textContent = section.number;
-    el.querySelector('h2').textContent = section.title;
-    el.querySelector('p').textContent = section.description;
-  });
-
-  Object.entries(surveyConfig.fields || {}).forEach(([key, field]) => {
-    document.querySelectorAll(`[data-label-for="${cssEscape(key)}"]`).forEach(label => {
-      label.innerHTML = `${escapeHtml(field.label || key)}${isRequired(key) ? ' <span class="required">*</span>' : ''}`;
-    });
-    document.querySelectorAll(`[name="${cssEscape(key)}"]`).forEach(input => {
-      if (field.placeholder && !['SELECT'].includes(input.tagName)) input.placeholder = field.placeholder;
-    });
-  });
-
-  ['province','business_type','team_size','years_active','sales_channel','decision_role','monthly_inquiries','willingness_to_pay','budget_range','buying_timeline'].forEach(populateSelect);
-  renderOptions('problemOptions','top_problems','top_problems');
-  renderOptions('jtbdOptions','jobs_to_be_done','jobs_to_be_done');
-  renderOptions('serviceOptions','desired_services','desired_services');
-  renderScale('urgencyScale','urgency'); renderScale('impactScale','impact');
-
-  const f = surveyConfig.fields;
-  setText('topProblemsLabel', f.top_problems.label + ' *'); setText('topProblemsHelp', f.top_problems.helpText); setText('problemError', f.top_problems.errorText);
-  setText('otherProblemLabel', f.top_problems.otherLabel); setAttrForName('top_problem_other','placeholder',f.top_problems.otherPlaceholder);
-  setText('jtbdLabel', f.jobs_to_be_done.label);
-  setText('urgencyLabel', f.urgency.label + ' *'); setText('urgencyLeft',f.urgency.leftHelp); setText('urgencyRight',f.urgency.rightHelp);
-  setText('impactLabel', f.impact.label + ' *'); setText('impactLeft',f.impact.leftHelp); setText('impactRight',f.impact.rightHelp);
-  setText('desiredServicesLabel', f.desired_services.label); setText('desiredServicesHelp', f.desired_services.helpText);
-  setText('otherServiceLabel', f.desired_services.otherLabel); setAttrForName('desired_service_other','placeholder',f.desired_services.otherPlaceholder);
-  setText('contactOkLabel', f.contact_ok.label);
-  toggleOtherFields();
-}
-function isRequired(key) { return ['business_name','business_type','decision_role','hair_on_fire','willingness_to_pay'].includes(key); }
-function populateSelect(fieldKey) {
-  const select = document.querySelector(`[name="${cssEscape(fieldKey)}"]`);
-  const field = surveyConfig.fields[fieldKey];
-  if (!select || !field) return;
-  select.innerHTML = `<option value="">${escapeHtml(field.firstOption || 'Seleccionar...')}</option>` + U.getOptions(surveyConfig,fieldKey,true).map(o => `<option value="${escapeAttr(o.id)}">${escapeHtml(o.label)}</option>`).join('');
-}
-function renderOptions(containerId, name, fieldKey) {
-  const container = document.getElementById(containerId);
-  const options = U.getOptions(surveyConfig, fieldKey, true);
-  container.innerHTML = options.map((o,index) => `<label class="option-tile"><input class="form-check-input" type="checkbox" name="${name}" value="${escapeAttr(o.id)}"><span>${escapeHtml(o.label)}${o.help ? `<small>${escapeHtml(o.help)}</small>` : ''}</span></label>`).join('');
-  const max = Number(surveyConfig.fields[fieldKey]?.max || 0);
-  container.querySelectorAll('input').forEach(input => input.addEventListener('change', () => { enforceMax(name,max); toggleOtherFields(); }));
-}
-function renderScale(containerId,name) {
-  const container = document.getElementById(containerId);
-  container.innerHTML = [1,2,3,4,5].map(n => `<input type="radio" class="btn-check" name="${name}" id="${name}${n}" value="${n}" ${n===1?'required':''}><label class="btn btn-outline-secondary" for="${name}${n}">${n}</label>`).join('');
-}
-function enforceMax(name,max) {
-  if (!max) return;
-  const checked = [...document.querySelectorAll(`input[name="${cssEscape(name)}"]:checked`)];
-  if (checked.length > max) { checked.at(-1).checked = false; showToast(`Podés seleccionar hasta ${max} opciones.`,'warning'); }
-}
-function toggleOtherFields() {
-  document.getElementById('otherProblemWrap').classList.toggle('d-none', !document.querySelector('input[name="top_problems"][value="otro"]:checked'));
-  document.getElementById('otherServiceWrap').classList.toggle('d-none', !document.querySelector('input[name="desired_services"][value="otro"]:checked'));
-}
-function bindEvents() {
+  segmentRecord = data;
+  surveyConfig = data.content || {};
+  if (!surveyConfig.sections || !surveyConfig.page) {
+    showState('notFoundSection');
+    setText('notFoundText', 'La subweb está publicada, pero todavía no tiene una configuración válida.');
+    return;
+  }
+  applyTheme();
+  hydratePage();
+  renderSections();
   document.getElementById('surveyForm').addEventListener('submit', handleSubmit);
+  showState('surveyView');
+  document.getElementById('publicFooter').classList.remove('d-none');
 }
-function values(name) { return [...document.querySelectorAll(`input[name="${cssEscape(name)}"]:checked`)].map(i => i.value); }
-function text(data,key) { return String(data.get(key) || '').trim(); }
-function buildPayload(form) {
-  const data = new FormData(form);
-  return {
-    segment_slug: segmentSlug,
-    business_name: text(data,'business_name'), province: text(data,'province'), city: text(data,'city'),
-    business_type: text(data,'business_type'), team_size: text(data,'team_size'), years_active: text(data,'years_active'), sales_channel: text(data,'sales_channel'),
-    decision_role: text(data,'decision_role'), role_title: text(data,'role_title'), monthly_inquiries: text(data,'monthly_inquiries'),
-    top_problems: values('top_problems'), top_problem_other: text(data,'top_problem_other'),
-    hair_on_fire: text(data,'hair_on_fire'), current_workaround: text(data,'current_workaround'), estimated_loss: text(data,'estimated_loss'), success_metric: text(data,'success_metric'),
-    jobs_to_be_done: values('jobs_to_be_done'), urgency: Number(text(data,'urgency')), impact: Number(text(data,'impact')),
-    willingness_to_pay: text(data,'willingness_to_pay'), budget_range: text(data,'budget_range'), buying_timeline: text(data,'buying_timeline'),
-    desired_services: values('desired_services'), desired_service_other: text(data,'desired_service_other'), evidence_notes: text(data,'evidence_notes'),
-    respondent_name: text(data,'respondent_name'), email: text(data,'email'), phone: text(data,'phone'), contact_ok: data.get('contact_ok') === 'on',
-    metadata: { page_url: location.href, user_agent: navigator.userAgent, config_version: surveyConfig.version }
-  };
+
+function applyTheme() {
+  const accent = surveyConfig.theme?.accent || '#2f4a60';
+  const background = surveyConfig.theme?.background || '#f5f7fa';
+  document.documentElement.style.setProperty('--accent', accent);
+  document.documentElement.style.setProperty('--soft', background);
 }
+
+function hydratePage() {
+  const page = surveyConfig.page || {};
+  document.title = page.documentTitle || segmentRecord.name || 'Radar de Mercado Turístico';
+  document.getElementById('metaDescription').setAttribute('content', page.metaDescription || segmentRecord.description || '');
+  setText('navBrand', page.appName || window.APP_CONFIG?.appName || 'Radar de Mercado Turístico');
+  setText('navAdminLink', page.navAdminLabel || 'Panel admin');
+  setText('heroEyebrow', page.eyebrow);
+  setText('heroTitle', page.heroTitle || segmentRecord.name);
+  setText('heroLead', page.heroLead);
+  document.getElementById('heroBadges').innerHTML = (page.badges || []).map(item => `<span class="badge badge-soft">${U.escapeHtml(item)}</span>`).join('');
+  setText('briefTitle', page.briefTitle);
+  setText('briefText', page.briefText);
+  setText('briefFootnote', page.briefFootnote || page.privacyText);
+  setText('submitTitle', page.submitTitle || 'Enviar respuesta');
+  setText('submitHelp', page.submitHelp || page.privacyText);
+  setText('submitBtnText', page.submitButton || 'Enviar');
+  setText('footerLeft', page.footerLeft || page.appName);
+  setText('footerRight', page.footerRight || segmentRecord.name);
+}
+
+function renderSections() {
+  const host = document.getElementById('surveySections');
+  const activeSections = (surveyConfig.sections || []).filter(section => section.active !== false);
+  host.innerHTML = activeSections.map((section, sectionIndex) => {
+    const questions = (section.questions || []).filter(question => question.active !== false);
+    if (!questions.length) return '';
+    return `<section class="survey-section" data-section="${U.escapeAttr(section.id)}">
+      <div class="section-heading"><span>${sectionIndex + 1}</span><div><h2>${U.escapeHtml(section.title)}</h2><p>${U.escapeHtml(section.description || '')}</p></div></div>
+      <div class="card form-card mb-4"><div class="card-body p-4"><div class="row g-4">
+        ${questions.map(renderQuestion).join('')}
+      </div></div></div>
+    </section>`;
+  }).join('');
+  bindDynamicEvents();
+}
+
+function renderQuestion(question) {
+  const id = U.escapeAttr(question.id);
+  const required = question.required ? ' required' : '';
+  const requiredMark = question.required ? ' <span class="required">*</span>' : '';
+  const help = question.help ? `<div class="form-text">${U.escapeHtml(question.help)}</div>` : '';
+  const invalid = `<div class="invalid-feedback">Completá este campo.</div>`;
+  const width = question.type === 'long_text' || question.type === 'multi_select' || question.type === 'consent' ? 'col-12' : 'col-md-6';
+  let control = '';
+
+  if (['short_text','email','phone','number'].includes(question.type)) {
+    const inputType = question.type === 'short_text' ? 'text' : question.type === 'phone' ? 'tel' : question.type;
+    control = `<input class="form-control" type="${inputType}" id="q_${id}" name="${id}" placeholder="${U.escapeAttr(question.placeholder || '')}"${required}>${invalid}`;
+  } else if (question.type === 'long_text') {
+    control = `<textarea class="form-control" id="q_${id}" name="${id}" rows="4" placeholder="${U.escapeAttr(question.placeholder || '')}"${required}></textarea>${invalid}`;
+  } else if (question.type === 'single_select') {
+    control = `<select class="form-select" id="q_${id}" name="${id}"${required}>
+      <option value="">${U.escapeHtml(question.firstOption || 'Seleccionar…')}</option>
+      ${(question.options || []).filter(option => option.active !== false).map(option => `<option value="${U.escapeAttr(option.id)}">${U.escapeHtml(option.label)}</option>`).join('')}
+    </select>${invalid}`;
+  } else if (question.type === 'multi_select') {
+    control = `<div class="option-grid" data-multi-question="${id}">${(question.options || []).filter(option => option.active !== false).map(option => `
+      <label class="option-tile"><input class="form-check-input" type="checkbox" name="${id}" value="${U.escapeAttr(option.id)}"><span>${U.escapeHtml(option.label)}${option.help ? `<small>${U.escapeHtml(option.help)}</small>` : ''}</span></label>`).join('')}</div>
+      <div class="field-error d-none" data-error-for="${id}">${U.escapeHtml(question.required ? 'Seleccioná al menos una opción.' : `Podés seleccionar hasta ${question.maxSelections || 'varias'} opciones.`)}</div>
+      ${question.allowOther ? `<div class="mt-3"><label class="form-label small">${U.escapeHtml(question.otherLabel || 'Otro')}</label><input class="form-control" name="${id}__other" placeholder="${U.escapeAttr(question.otherPlaceholder || 'Especificá')}"></div>` : ''}`;
+  } else if (question.type === 'scale') {
+    const min = Number(question.scaleMin || 1), max = Number(question.scaleMax || 5);
+    control = `<div class="scale-row">${Array.from({length: max - min + 1}, (_, index) => min + index).map(value => `
+      <input type="radio" class="btn-check" name="${id}" id="q_${id}_${value}" value="${value}"${required && value === min ? ' required' : ''}>
+      <label class="btn btn-outline-secondary" for="q_${id}_${value}">${value}</label>`).join('')}</div>
+      <div class="scale-help"><span>${U.escapeHtml(question.minLabel || '')}</span><span>${U.escapeHtml(question.maxLabel || '')}</span></div>
+      <div class="field-error d-none" data-error-for="${id}">Seleccioná un valor.</div>`;
+  } else if (question.type === 'consent') {
+    control = `<div class="form-check"><input class="form-check-input" type="checkbox" id="q_${id}" name="${id}"${required}><label class="form-check-label" for="q_${id}">${U.escapeHtml(question.label)}</label>${invalid}</div>`;
+    return `<div class="${width}" data-question-id="${id}">${control}${help}</div>`;
+  }
+
+  return `<div class="${width}" data-question-id="${id}"><label class="form-label" for="q_${id}">${U.escapeHtml(question.label)}${requiredMark}</label>${control}${help}</div>`;
+}
+
+function bindDynamicEvents() {
+  U.allQuestions(surveyConfig, true).filter(question => question.type === 'multi_select').forEach(question => {
+    document.querySelectorAll(`input[name="${cssEscape(question.id)}"]`).forEach(input => input.addEventListener('change', () => {
+      const checked = [...document.querySelectorAll(`input[name="${cssEscape(question.id)}"]:checked`)];
+      if (question.maxSelections && checked.length > Number(question.maxSelections)) {
+        input.checked = false;
+        showToast(`Podés seleccionar hasta ${question.maxSelections} opciones.`, 'warning');
+      }
+      document.querySelector(`[data-error-for="${cssEscape(question.id)}"]`)?.classList.add('d-none');
+    }));
+  });
+}
+
+function collectAnswers(form) {
+  const formData = new FormData(form);
+  const answers = {};
+  U.allQuestions(surveyConfig, true).forEach(question => {
+    if (question.type === 'multi_select') {
+      answers[question.id] = formData.getAll(question.id);
+      if (question.allowOther) answers[`${question.id}__other`] = String(formData.get(`${question.id}__other`) || '').trim();
+    } else if (question.type === 'consent') {
+      answers[question.id] = formData.get(question.id) === 'on';
+    } else if (question.type === 'scale' || question.type === 'number') {
+      const raw = formData.get(question.id);
+      answers[question.id] = raw === null || raw === '' ? null : Number(raw);
+    } else {
+      answers[question.id] = String(formData.get(question.id) || '').trim();
+    }
+  });
+  return answers;
+}
+
 function validateCustom(form) {
   form.classList.add('was-validated');
-  const problems = values('top_problems');
-  const maxProblems = Number(surveyConfig.fields.top_problems.max || 5);
-  const problemOk = problems.length >= 1 && problems.length <= maxProblems;
-  document.getElementById('problemError').classList.toggle('d-none',problemOk);
-  const urgencyOk = !!form.querySelector('input[name="urgency"]:checked');
-  const impactOk = !!form.querySelector('input[name="impact"]:checked');
-  if (!urgencyOk || !impactOk) showToast('Completá las escalas de urgencia e impacto.','warning');
-  return form.checkValidity() && problemOk && urgencyOk && impactOk;
+  let valid = form.checkValidity();
+  U.allQuestions(surveyConfig, true).forEach(question => {
+    if (question.type === 'multi_select') {
+      const count = document.querySelectorAll(`input[name="${cssEscape(question.id)}"]:checked`).length;
+      const okay = (!question.required || count > 0) && (!question.maxSelections || count <= Number(question.maxSelections));
+      document.querySelector(`[data-error-for="${cssEscape(question.id)}"]`)?.classList.toggle('d-none', okay);
+      if (!okay) valid = false;
+    }
+    if (question.type === 'scale' && question.required) {
+      const okay = !!form.querySelector(`input[name="${cssEscape(question.id)}"]:checked`);
+      document.querySelector(`[data-error-for="${cssEscape(question.id)}"]`)?.classList.toggle('d-none', okay);
+      if (!okay) valid = false;
+    }
+  });
+  return valid;
 }
+
+function extractRole(answers, role) {
+  const question = U.allQuestions(surveyConfig, true).find(item => item.dataRole === role);
+  return question ? answers[question.id] : null;
+}
+
 async function handleSubmit(event) {
   event.preventDefault();
   const form = event.currentTarget;
-  if (!validateCustom(form)) { form.querySelector(':invalid')?.scrollIntoView({behavior:'smooth',block:'center'}); return; }
-  if (!supabaseClient) { showToast('Supabase no está disponible. Revisá config.js y ejecutá el esquema SQL.','danger'); return; }
+  if (!validateCustom(form)) {
+    form.querySelector(':invalid')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    showToast('Revisá los campos obligatorios.', 'warning');
+    return;
+  }
   setSubmitting(true);
   try {
-    const { error } = await supabaseClient.from('market_research_responses').insert(buildPayload(form));
+    const answers = collectAnswers(form);
+    const payload = {
+      segment_slug: segmentRecord.segment_slug,
+      answers,
+      respondent_name: extractRole(answers, 'contact_name') || extractRole(answers, 'primary_name') || null,
+      respondent_email: extractRole(answers, 'contact_email') || null,
+      respondent_phone: extractRole(answers, 'contact_phone') || null,
+      contact_ok: Boolean(extractRole(answers, 'contact_consent')),
+      metadata: { page_url: location.href, user_agent: navigator.userAgent, config_version: surveyConfig.version || 2 }
+    };
+    const { error } = await supabaseClient.from('market_survey_responses').insert(payload);
     if (error) throw error;
-    form.reset(); form.classList.remove('was-validated');
-    document.getElementById('problemError').classList.add('d-none'); toggleOtherFields();
-    showToast(surveyConfig.page.successMessage,'success'); window.scrollTo({top:0,behavior:'smooth'});
-  } catch (error) { console.error(error); showToast(`No se pudo guardar: ${error.message}`,'danger'); }
-  finally { setSubmitting(false); }
+    form.reset();
+    form.classList.remove('was-validated');
+    document.querySelectorAll('.field-error').forEach(element => element.classList.add('d-none'));
+    showToast(surveyConfig.page?.successMessage || 'Respuesta registrada.', 'success');
+    setTimeout(() => window.scrollTo({ top: 0, behavior: 'smooth' }), 100);
+  } catch (error) {
+    console.error(error);
+    showToast(`No se pudo guardar la respuesta: ${error.message}`, 'danger');
+  } finally {
+    setSubmitting(false);
+  }
+}
+
+function showState(id) {
+  ['loadingSection','directorySection','notFoundSection','surveyView'].forEach(sectionId => document.getElementById(sectionId)?.classList.add('d-none'));
+  document.getElementById(id)?.classList.remove('d-none');
 }
 function setSubmitting(on) {
-  const btn = document.getElementById('submitBtn'); btn.disabled = on;
-  btn.querySelector('.spinner-border').classList.toggle('d-none',!on);
-  document.getElementById('submitBtnText').classList.toggle('d-none',on);
+  const button = document.getElementById('submitBtn');
+  button.disabled = on;
+  button.querySelector('.spinner-border').classList.toggle('d-none', !on);
+  document.getElementById('submitBtnText').classList.toggle('d-none', on);
 }
-function setText(id,value){ const el=document.getElementById(id); if(el) el.textContent=value||''; }
-function setAttr(id,attr,value){ const el=document.getElementById(id); if(el) el.setAttribute(attr,value||''); }
-function setAttrForName(name,attr,value){ document.querySelectorAll(`[name="${cssEscape(name)}"]`).forEach(el=>el.setAttribute(attr,value||'')); }
-function showToast(message,type='default'){
-  const toastEl=document.getElementById('appToast'); document.getElementById('toastBody').textContent=message;
-  toastEl.classList.remove('bg-danger','bg-success','bg-warning','text-dark');
-  if(type==='danger') toastEl.classList.add('bg-danger'); if(type==='success') toastEl.classList.add('bg-success'); if(type==='warning') toastEl.classList.add('bg-warning','text-dark');
-  bootstrap.Toast.getOrCreateInstance(toastEl,{delay:5000}).show();
+function setText(id, value) { const element = document.getElementById(id); if (element) element.textContent = value || ''; }
+function cssEscape(value) { return window.CSS?.escape ? CSS.escape(String(value)) : String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&'); }
+function showToast(message, type = 'default') {
+  const toast = document.getElementById('appToast');
+  document.getElementById('toastBody').textContent = message;
+  toast.classList.remove('bg-danger','bg-success','bg-warning','text-dark');
+  if (type === 'danger') toast.classList.add('bg-danger');
+  if (type === 'success') toast.classList.add('bg-success');
+  if (type === 'warning') toast.classList.add('bg-warning','text-dark');
+  bootstrap.Toast.getOrCreateInstance(toast, { delay: 5000 }).show();
 }
-function escapeHtml(v){ return String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
-function escapeAttr(v){ return escapeHtml(v).replace(/'/g,'&#39;'); }
-function cssEscape(v){ return window.CSS?.escape ? CSS.escape(String(v)) : String(v).replace(/[^a-zA-Z0-9_-]/g,'\\$&'); }
 
-document.addEventListener('DOMContentLoaded',init);
+document.addEventListener('DOMContentLoaded', init);

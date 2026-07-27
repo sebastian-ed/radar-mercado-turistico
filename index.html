@@ -4,111 +4,98 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Radar de Mercado Turístico</title>
-  <meta id="metaDescription" name="description" content="Relevamiento para agentes y agencias de viajes.">
+  <meta id="metaDescription" name="description" content="Investigación de mercado segmentada para profesionales del turismo.">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
   <link href="styles.css" rel="stylesheet">
 </head>
 <body>
-  <nav class="navbar navbar-expand-lg border-bottom bg-white sticky-top">
+  <nav class="navbar navbar-expand bg-white border-bottom sticky-top">
     <div class="container py-2">
-      <a id="navBrand" class="navbar-brand fw-semibold" href="index.html?segmento=agencias-viajes">Radar de Mercado Turístico</a>
-      <a id="navAdminLink" class="btn btn-sm btn-outline-secondary" href="admin.html">Panel admin</a>
+      <a id="navBrand" class="navbar-brand fw-semibold" href="index.html">Radar de Mercado Turístico</a>
+      <a id="navAdminLink" class="btn btn-sm btn-outline-secondary" href="admin.html"><i class="bi bi-shield-lock me-1"></i>Panel admin</a>
     </div>
   </nav>
 
   <main>
-    <section class="hero-section">
-      <div class="container">
-        <div class="row align-items-center g-4">
-          <div class="col-lg-7">
-            <p id="heroEyebrow" class="eyebrow mb-3"></p>
-            <h1 id="heroTitle" class="display-5 fw-semibold text-balance mb-3"></h1>
-            <p id="heroLead" class="lead text-secondary mb-4"></p>
-            <div id="heroBadges" class="d-flex flex-wrap gap-2"></div>
-          </div>
-          <div class="col-lg-5">
-            <div class="brief-card">
-              <div class="d-flex align-items-start gap-3 mb-3">
-                <div class="icon-box"><i class="bi bi-crosshair"></i></div>
-                <div><h2 id="briefTitle" class="h5 mb-1"></h2><p id="briefText" class="mb-0 text-secondary"></p></div>
-              </div>
-              <hr><p id="briefFootnote" class="small text-secondary mb-0"></p>
-            </div>
-          </div>
-        </div>
+    <section id="loadingSection" class="state-wrap">
+      <div class="spinner-border" role="status"></div>
+      <p class="text-secondary mb-0">Cargando cuestionario…</p>
+    </section>
+
+    <section id="directorySection" class="container py-5 d-none">
+      <div class="directory-heading mb-4">
+        <p class="eyebrow mb-2">Relevamientos disponibles</p>
+        <h1 id="directoryTitle" class="display-6 fw-semibold text-balance">Elegí el relevamiento que querés responder</h1>
+        <p id="directoryText" class="lead text-secondary">Cada subweb contiene preguntas específicas para un perfil profesional.</p>
+      </div>
+      <div id="directoryGrid" class="row g-3"></div>
+    </section>
+
+    <section id="notFoundSection" class="state-wrap d-none">
+      <div class="state-card text-center">
+        <div class="icon-box mx-auto mb-3"><i class="bi bi-link-45deg"></i></div>
+        <h1 id="notFoundTitle" class="h3">Cuestionario no disponible</h1>
+        <p id="notFoundText" class="text-secondary">El enlace puede ser incorrecto o la subweb todavía no está publicada.</p>
+        <a class="btn btn-dark" href="index.html">Ver relevamientos disponibles</a>
       </div>
     </section>
 
-    <section class="container pb-5">
-      <div id="invalidSegment" class="alert alert-danger d-none mt-4"></div>
-      <form id="surveyForm" class="survey-shell" novalidate>
-        <div id="configAlert" class="alert alert-warning d-none" role="alert">Falta configurar Supabase o ejecutar <strong>supabase_schema.sql</strong>. La encuesta se puede visualizar, pero no guardará respuestas.</div>
+    <div id="surveyView" class="d-none">
+      <section class="hero-section">
+        <div class="container">
+          <div class="row g-4 align-items-center">
+            <div class="col-lg-7">
+              <p id="heroEyebrow" class="eyebrow mb-2"></p>
+              <h1 id="heroTitle" class="display-5 fw-semibold text-balance mb-3"></h1>
+              <p id="heroLead" class="lead text-secondary mb-4"></p>
+              <div id="heroBadges" class="d-flex flex-wrap gap-2"></div>
+            </div>
+            <div class="col-lg-5">
+              <div class="brief-card">
+                <div class="d-flex gap-3">
+                  <div class="icon-box"><i class="bi bi-search"></i></div>
+                  <div>
+                    <h2 id="briefTitle" class="h5 mb-2"></h2>
+                    <p id="briefText" class="text-secondary mb-2"></p>
+                    <p id="briefFootnote" class="small text-secondary mb-0"></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
-        <div class="section-heading" data-section-id="profile"><span>1</span><div><h2></h2><p></p></div></div>
-        <div class="card form-card mb-4"><div class="card-body p-4"><div class="row g-3">
-          <div class="col-md-6"><label class="form-label" data-label-for="business_name"></label><input class="form-control" name="business_name" required><div class="invalid-feedback">Ingresá el nombre de la agencia o actividad.</div></div>
-          <div class="col-md-3"><label class="form-label" data-label-for="province"></label><select class="form-select" name="province"></select></div>
-          <div class="col-md-3"><label class="form-label" data-label-for="city"></label><input class="form-control" name="city"></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="business_type"></label><select class="form-select" name="business_type" required></select><div class="invalid-feedback">Seleccioná el tipo de operación.</div></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="team_size"></label><select class="form-select" name="team_size"></select></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="years_active"></label><select class="form-select" name="years_active"></select></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="sales_channel"></label><select class="form-select" name="sales_channel"></select></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="decision_role"></label><select class="form-select" name="decision_role" required></select><div class="invalid-feedback">Seleccioná tu participación en decisiones.</div></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="role_title"></label><input class="form-control" name="role_title"></div>
-          <div class="col-md-6"><label class="form-label" data-label-for="monthly_inquiries"></label><select class="form-select" name="monthly_inquiries"></select></div>
-        </div></div></div>
-
-        <div class="section-heading" data-section-id="problems"><span>2</span><div><h2></h2><p></p></div></div>
-        <div class="card form-card mb-4"><div class="card-body p-4">
-          <label id="topProblemsLabel" class="form-label mb-3"></label>
-          <div id="problemOptions" class="option-grid"></div>
-          <div id="topProblemsHelp" class="form-text mt-2"></div>
-          <div id="problemError" class="field-error d-none"></div>
-          <div class="mt-3 d-none" id="otherProblemWrap"><label id="otherProblemLabel" class="form-label"></label><input class="form-control" name="top_problem_other"></div>
-        </div></div>
-
-        <div class="section-heading" data-section-id="diagnosis"><span>3</span><div><h2></h2><p></p></div></div>
-        <div class="card form-card mb-4"><div class="card-body p-4"><div class="row g-3">
-          <div class="col-12"><label class="form-label" data-label-for="hair_on_fire"></label><textarea class="form-control" name="hair_on_fire" rows="3" required maxlength="800"></textarea><div class="invalid-feedback">Describí el problema principal.</div></div>
-          <div class="col-md-6"><label class="form-label" data-label-for="current_workaround"></label><textarea class="form-control" name="current_workaround" rows="3" maxlength="700"></textarea></div>
-          <div class="col-md-6"><label class="form-label" data-label-for="estimated_loss"></label><textarea class="form-control" name="estimated_loss" rows="3" maxlength="700"></textarea></div>
-          <div class="col-12"><label class="form-label" data-label-for="success_metric"></label><textarea class="form-control" name="success_metric" rows="3" maxlength="700"></textarea></div>
-          <div class="col-12"><label id="jtbdLabel" class="form-label mb-3"></label><div id="jtbdOptions" class="option-grid compact"></div></div>
-        </div></div></div>
-
-        <div class="section-heading" data-section-id="purchase"><span>4</span><div><h2></h2><p></p></div></div>
-        <div class="card form-card mb-4"><div class="card-body p-4"><div class="row g-4">
-          <div class="col-lg-6"><label id="urgencyLabel" class="form-label"></label><div id="urgencyScale" class="scale-row"></div><div class="scale-help"><span id="urgencyLeft"></span><span id="urgencyRight"></span></div></div>
-          <div class="col-lg-6"><label id="impactLabel" class="form-label"></label><div id="impactScale" class="scale-row"></div><div class="scale-help"><span id="impactLeft"></span><span id="impactRight"></span></div></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="willingness_to_pay"></label><select class="form-select" name="willingness_to_pay" required></select><div class="invalid-feedback">Seleccioná una opción.</div></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="budget_range"></label><select class="form-select" name="budget_range"></select></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="buying_timeline"></label><select class="form-select" name="buying_timeline"></select></div>
-        </div></div></div>
-
-        <div class="section-heading" data-section-id="solutions"><span>5</span><div><h2></h2><p></p></div></div>
-        <div class="card form-card mb-4"><div class="card-body p-4">
-          <label id="desiredServicesLabel" class="form-label mb-3"></label><div id="serviceOptions" class="option-grid"></div>
-          <div id="desiredServicesHelp" class="form-text mt-2"></div><div id="serviceError" class="field-error d-none"></div>
-          <div class="mt-3 d-none" id="otherServiceWrap"><label id="otherServiceLabel" class="form-label"></label><input class="form-control" name="desired_service_other"></div>
-          <div class="mt-3"><label class="form-label" data-label-for="evidence_notes"></label><textarea class="form-control" name="evidence_notes" rows="3" maxlength="800"></textarea></div>
-        </div></div>
-
-        <div class="section-heading" data-section-id="contact"><span>6</span><div><h2></h2><p></p></div></div>
-        <div class="card form-card mb-4"><div class="card-body p-4"><div class="row g-3">
-          <div class="col-md-4"><label class="form-label" data-label-for="respondent_name"></label><input class="form-control" name="respondent_name"></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="email"></label><input class="form-control" name="email" type="email"></div>
-          <div class="col-md-4"><label class="form-label" data-label-for="phone"></label><input class="form-control" name="phone"></div>
-          <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="contact_ok" id="contactOk"><label id="contactOkLabel" class="form-check-label" for="contactOk"></label></div></div>
-        </div></div></div>
-
-        <div class="submit-bar"><div><p id="submitTitle" class="mb-0 fw-semibold"></p><p id="submitHelp" class="mb-0 small text-secondary"></p></div><button id="submitBtn" class="btn btn-dark btn-lg" type="submit"><span id="submitBtnText"></span><span class="spinner-border spinner-border-sm d-none" aria-hidden="true"></span></button></div>
-      </form>
-    </section>
+      <section class="container">
+        <form id="surveyForm" class="survey-shell" novalidate>
+          <div id="surveySections"></div>
+          <div class="submit-bar">
+            <div>
+              <p id="submitTitle" class="mb-0 fw-semibold"></p>
+              <p id="submitHelp" class="mb-0 small text-secondary"></p>
+            </div>
+            <button id="submitBtn" class="btn btn-dark btn-lg" type="submit">
+              <span id="submitBtnText"></span>
+              <span class="spinner-border spinner-border-sm d-none" aria-hidden="true"></span>
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
   </main>
 
-  <div class="toast-container position-fixed bottom-0 end-0 p-3"><div id="appToast" class="toast align-items-center border-0" role="status"><div class="d-flex"><div class="toast-body" id="toastBody"></div><button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast"></button></div></div></div>
-  <footer class="border-top py-4 bg-white"><div class="container d-flex flex-column flex-md-row justify-content-between gap-2 small text-secondary"><span id="footerLeft"></span><span id="footerRight"></span></div></footer>
+  <footer id="publicFooter" class="border-top py-4 bg-white d-none">
+    <div class="container d-flex flex-column flex-md-row justify-content-between gap-2 small text-secondary">
+      <span id="footerLeft"></span><span id="footerRight"></span>
+    </div>
+  </footer>
+
+  <div class="toast-container position-fixed bottom-0 end-0 p-3">
+    <div id="appToast" class="toast align-items-center border-0" role="status">
+      <div class="d-flex"><div class="toast-body" id="toastBody"></div><button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast"></button></div>
+    </div>
+  </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>

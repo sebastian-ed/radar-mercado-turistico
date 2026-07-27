@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Panel admin · Radar de Mercado Turístico</title>
-  <meta name="description" content="Panel privado para analizar respuestas de investigación de mercado turístico por segmento.">
+  <meta name="description" content="Panel para crear subwebs, configurar cuestionarios y analizar respuestas por segmento.">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
   <link href="styles.css" rel="stylesheet">
@@ -12,17 +12,15 @@
 <body>
   <div class="admin-layout">
     <header class="admin-header sticky-top">
-      <div class="container py-3 d-flex justify-content-between align-items-center gap-3">
+      <div class="container-fluid px-lg-4 py-3 d-flex justify-content-between align-items-center gap-3">
         <div>
-          <a id="adminBrand" class="navbar-brand fw-semibold text-decoration-none text-dark" href="index.html?segmento=agencias-viajes">Radar de Mercado Turístico</a>
-          <div id="adminSubtitle" class="small text-secondary">Problemas, oportunidades y señales de compra por segmento</div>
+          <a class="navbar-brand fw-semibold text-decoration-none text-dark" href="index.html">Radar de Mercado Turístico</a>
+          <div class="small text-secondary">Constructor de subwebs y análisis centralizado</div>
         </div>
         <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end">
           <span id="userEmail" class="small text-secondary d-none d-lg-inline"></span>
           <button id="copyLinkBtn" class="btn btn-sm btn-outline-secondary d-none"><i class="bi bi-link-45deg me-1"></i>Copiar enlace</button>
-          <button id="refreshBtn" class="btn btn-sm btn-outline-secondary d-none"><i class="bi bi-arrow-clockwise me-1"></i>Actualizar</button>
-          <button id="pdfBtn" class="btn btn-sm btn-outline-secondary d-none"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</button>
-          <button id="exportBtn" class="btn btn-sm btn-dark d-none"><i class="bi bi-download me-1"></i>CSV</button>
+          <button id="openLinkBtnHeader" class="btn btn-sm btn-outline-secondary d-none"><i class="bi bi-box-arrow-up-right me-1"></i>Vista previa</button>
           <button id="logoutBtn" class="btn btn-sm btn-outline-secondary d-none">Salir</button>
         </div>
       </div>
@@ -31,92 +29,168 @@
     <main>
       <section id="loginSection" class="login-wrap">
         <div class="login-card">
-          <p id="loginEyebrow" class="eyebrow mb-2">Acceso privado</p>
-          <h1 id="loginTitle" class="h3 fw-semibold mb-2">Ingresar al panel admin</h1>
-          <p id="loginText" class="text-secondary mb-4">La encuesta es pública. La lectura y gestión de resultados requieren autenticación.</p>
+          <p class="eyebrow mb-2">Acceso privado</p>
+          <h1 class="h3 fw-semibold mb-2">Ingresar al panel administrador</h1>
+          <p class="text-secondary mb-4">Desde este panel podés crear nuevas subwebs, definir sus preguntas y administrar todas las respuestas.</p>
           <div id="loginConfigAlert" class="alert alert-warning d-none">Falta configurar Supabase en <strong>config.js</strong>.</div>
           <form id="loginForm" novalidate>
             <div class="mb-3"><label class="form-label">Email</label><input class="form-control" name="email" type="email" autocomplete="email" required></div>
             <div class="mb-3"><label class="form-label">Contraseña</label><input class="form-control" name="password" type="password" autocomplete="current-password" required></div>
             <button id="loginBtn" class="btn btn-dark w-100" type="submit">Ingresar</button>
           </form>
-          <p id="loginHelp" class="small text-secondary mt-3 mb-0">Creá el usuario administrador en Supabase → Authentication → Users.</p>
+          <p class="small text-secondary mt-3 mb-0">El usuario administrador se crea en Supabase → Authentication → Users.</p>
         </div>
       </section>
 
-      <section id="dashboardSection" class="container py-4 d-none">
-        <div class="alert alert-info border-0 shadow-sm mb-4">
-          <strong>Arquitectura segmentada:</strong> una sola aplicación y una sola base. Cada cuestionario usa un enlace con <code>?segmento=...</code>; las respuestas conservan el segmento de origen.
-        </div>
-
+      <section id="dashboardSection" class="container-fluid px-lg-4 py-4 d-none">
         <div class="admin-tools-card mb-4">
-          <div class="row g-3 align-items-end">
-            <div class="col-lg-5"><label class="form-label fw-semibold">Segmento activo</label><select id="activeSegment" class="form-select"></select></div>
-            <div class="col-lg-7"><label class="form-label fw-semibold">Enlace público</label><div class="input-group"><input id="publicLink" class="form-control" readonly><button id="openLinkBtn" class="btn btn-outline-secondary" type="button"><i class="bi bi-box-arrow-up-right"></i></button></div></div>
-          </div>
-        </div>
-
-        <div id="emptyState" class="empty-state d-none"><h2 class="h5">Todavía no hay respuestas</h2><p class="mb-0">El editor de contenido sigue disponible. Los gráficos aparecerán cuando lleguen respuestas.</p></div>
-
-        <div class="row g-3 mb-4">
-          <div class="col-md-3"><div class="metric-card"><div class="metric-label">Respuestas visibles</div><div id="metricTotal" class="metric-value">0</div><div class="metric-note">Según filtros activos</div></div></div>
-          <div class="col-md-3"><div class="metric-card"><div class="metric-label">Agencias / actividades</div><div id="metricBusinesses" class="metric-value">0</div><div class="metric-note">Nombres únicos</div></div></div>
-          <div class="col-md-3"><div class="metric-card"><div class="metric-label">Urgencia promedio</div><div id="metricUrgency" class="metric-value">0.0</div><div class="metric-note">Escala 1 a 5</div></div></div>
-          <div class="col-md-3"><div class="metric-card"><div class="metric-label">Señal de inversión</div><div id="metricPayIntent" class="metric-value">0%</div><div class="metric-note">Presupuesto, retorno o piloto</div></div></div>
-        </div>
-
-        <div class="filter-card p-3 mb-4"><div class="row g-3 align-items-end">
-          <div class="col-md-3"><label class="form-label small">Tipo de operación</label><select id="filterBusinessType" class="form-select form-select-sm"><option value="">Todos</option></select></div>
-          <div class="col-md-3"><label class="form-label small">Provincia</label><select id="filterProvince" class="form-select form-select-sm"><option value="">Todas</option></select></div>
-          <div class="col-md-3"><label class="form-label small">Problema</label><select id="filterProblem" class="form-select form-select-sm"><option value="">Todos</option></select></div>
-          <div class="col-md-3"><label class="form-label small">Buscar texto</label><input id="filterSearch" class="form-control form-control-sm" placeholder="Agencia, problema, ciudad, servicio..."></div>
-        </div></div>
-
-        <div class="admin-tools-card mb-4">
-          <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
-            <div><h2 class="h5 mb-1">Contenido editable del segmento</h2><p class="text-secondary mb-0 small">Modificá títulos, preguntas, ayudas y opciones visibles sin alterar los IDs históricos.</p></div>
-            <button class="btn btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#contentEditorCollapse"><i class="bi bi-pencil-square me-1"></i>Editar contenido</button>
-          </div>
-          <div id="contentEditorCollapse" class="collapse mt-4">
-            <div id="contentEditor" class="content-editor"></div>
-            <div class="d-flex flex-wrap gap-2 justify-content-end mt-3 pt-3 border-top">
-              <button id="reloadConfigBtn" class="btn btn-outline-secondary" type="button">Recargar</button>
-              <button id="resetConfigBtn" class="btn btn-outline-danger" type="button">Restaurar base</button>
-              <button id="saveConfigBtn" class="btn btn-dark" type="button"><i class="bi bi-save me-1"></i>Guardar cambios</button>
+          <div class="d-flex flex-column flex-xl-row align-items-xl-end justify-content-between gap-3">
+            <div class="row g-3 flex-grow-1">
+              <div class="col-lg-5">
+                <label class="form-label fw-semibold">Subweb activa</label>
+                <select id="activeSegment" class="form-select"></select>
+              </div>
+              <div class="col-lg-7">
+                <label class="form-label fw-semibold">Enlace público</label>
+                <div class="input-group"><input id="publicLink" class="form-control" readonly><button id="copyPublicLinkBtn" class="btn btn-outline-secondary" type="button"><i class="bi bi-copy"></i></button><button id="openPublicLinkBtn" class="btn btn-outline-secondary" type="button"><i class="bi bi-box-arrow-up-right"></i></button></div>
+              </div>
+            </div>
+            <div class="d-flex gap-2 flex-wrap">
+              <button id="newSegmentBtn" class="btn btn-dark"><i class="bi bi-plus-lg me-1"></i>Nueva subweb</button>
+              <button id="duplicateSegmentBtn" class="btn btn-outline-secondary"><i class="bi bi-files me-1"></i>Duplicar</button>
+              <button id="deleteSegmentBtn" class="btn btn-outline-danger"><i class="bi bi-trash me-1"></i>Eliminar</button>
             </div>
           </div>
+          <div class="d-flex align-items-center gap-2 mt-3">
+            <span id="publishBadge" class="badge text-bg-secondary">Borrador</span>
+            <span id="segmentStatusText" class="small text-secondary"></span>
+          </div>
         </div>
 
-        <div id="dashboardContent">
-          <div class="row g-4 mb-4">
-            <div class="col-lg-6"><div class="chart-card"><div class="d-flex justify-content-between align-items-center mb-3"><h2 class="h6 mb-0">Problemas más frecuentes</h2><span class="small text-secondary">Top 8</span></div><canvas id="problemsChart"></canvas></div></div>
-            <div class="col-lg-6"><div class="chart-card"><div class="d-flex justify-content-between align-items-center mb-3"><h2 class="h6 mb-0">Apoyos con mayor demanda declarada</h2><span class="small text-secondary">Top 8</span></div><canvas id="servicesChart"></canvas></div></div>
-            <div class="col-lg-6"><div class="chart-card"><div class="d-flex justify-content-between align-items-center mb-3"><h2 class="h6 mb-0">Disposición a invertir</h2><span class="small text-secondary">Distribución</span></div><canvas id="payChart"></canvas></div></div>
-            <div class="col-lg-6"><div class="chart-card"><div class="d-flex justify-content-between align-items-center mb-3"><h2 class="h6 mb-0">Urgencia vs impacto</h2><span class="small text-secondary">Cada punto es una respuesta</span></div><canvas id="matrixChart"></canvas></div></div>
+        <ul class="nav nav-pills admin-tabs mb-4" role="tablist">
+          <li class="nav-item"><button class="nav-link active" data-bs-toggle="pill" data-bs-target="#analyticsPane" type="button"><i class="bi bi-bar-chart me-1"></i>Análisis y respuestas</button></li>
+          <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#builderPane" type="button"><i class="bi bi-ui-checks-grid me-1"></i>Constructor de subweb</button></li>
+        </ul>
+
+        <div class="tab-content">
+          <div id="analyticsPane" class="tab-pane fade show active">
+            <div class="row g-3 mb-4">
+              <div class="col-md-3"><div class="metric-card"><div class="metric-label">Respuestas totales</div><div id="metricTotal" class="metric-value">0</div><div class="metric-note">Del segmento activo</div></div></div>
+              <div class="col-md-3"><div class="metric-card"><div class="metric-label">Últimos 30 días</div><div id="metric30" class="metric-value">0</div><div class="metric-note">Actividad reciente</div></div></div>
+              <div class="col-md-3"><div class="metric-card"><div class="metric-label">Aceptan contacto</div><div id="metricContact" class="metric-value">0%</div><div class="metric-note">Sobre respuestas visibles</div></div></div>
+              <div class="col-md-3"><div class="metric-card"><div class="metric-label">Última respuesta</div><div id="metricLast" class="metric-value metric-date">—</div><div class="metric-note">Fecha más reciente</div></div></div>
+            </div>
+
+            <div class="row g-3 mb-4">
+              <div class="col-xl-5">
+                <div class="chart-card h-100">
+                  <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+                    <div><h2 class="h5 mb-1">Distribución de respuestas</h2><p class="small text-secondary mb-0">Seleccioná una pregunta cerrada para analizarla.</p></div>
+                  </div>
+                  <select id="analysisQuestion" class="form-select mb-3"></select>
+                  <div id="chartEmpty" class="empty-inline">No hay datos suficientes para esta pregunta.</div>
+                  <canvas id="analysisChart" class="d-none"></canvas>
+                </div>
+              </div>
+              <div class="col-xl-7">
+                <div class="filter-card h-100">
+                  <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+                    <div><h2 class="h5 mb-1">Filtros y exportación</h2><p class="small text-secondary mb-0">Los filtros afectan la tabla, las métricas, el gráfico y los archivos exportados.</p></div>
+                    <div class="d-flex gap-2"><button id="pdfBtn" class="btn btn-sm btn-outline-secondary"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</button><button id="exportBtn" class="btn btn-sm btn-dark"><i class="bi bi-download me-1"></i>CSV</button></div>
+                  </div>
+                  <div class="row g-3">
+                    <div class="col-md-6"><label class="form-label small">Buscar</label><input id="searchFilter" class="form-control" placeholder="Nombre, email o contenido de respuestas"></div>
+                    <div class="col-md-3"><label class="form-label small">Desde</label><input id="dateFrom" class="form-control" type="date"></div>
+                    <div class="col-md-3"><label class="form-label small">Hasta</label><input id="dateTo" class="form-control" type="date"></div>
+                    <div class="col-12"><button id="clearFiltersBtn" class="btn btn-sm btn-outline-secondary">Limpiar filtros</button></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="table-card">
+              <div class="d-flex justify-content-between align-items-center gap-3 p-3 border-bottom">
+                <div><h2 class="h5 mb-1">Respuestas</h2><p id="responsesCount" class="small text-secondary mb-0">0 respuestas visibles</p></div>
+                <button id="refreshBtn" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-clockwise me-1"></i>Actualizar</button>
+              </div>
+              <div class="table-responsive"><table class="table align-middle mb-0"><thead id="responsesHead"></thead><tbody id="responsesBody"></tbody></table></div>
+              <div id="responsesEmpty" class="empty-state d-none"><h3 class="h6">No hay respuestas para mostrar</h3><p class="mb-0">Publicá la subweb y compartí su enlace para comenzar el relevamiento.</p></div>
+            </div>
           </div>
 
-          <div class="row g-4 mb-4">
-            <div class="col-lg-7"><div class="insight-card h-100"><h3>Oportunidades priorizadas</h3><p class="small text-secondary">Score: frecuencia × urgencia/impacto × señal de inversión. Es una guía de priorización, no una sentencia divina.</p><div id="opportunitiesList"></div></div></div>
-            <div class="col-lg-5"><div class="insight-card mb-4"><h3>Palabras frecuentes</h3><div id="keywordsList" class="keyword-list"></div></div><div class="insight-card"><h3>Problemas críticos declarados</h3><div id="verbatimList" class="verbatim-list"></div></div></div>
-          </div>
+          <div id="builderPane" class="tab-pane fade">
+            <div class="builder-header mb-4">
+              <div><h1 class="h4 mb-1">Configuración de la subweb</h1><p class="text-secondary mb-0">Los cambios se aplican al guardar. No es necesario editar archivos ni volver a publicar GitHub Pages.</p></div>
+              <div class="d-flex gap-2 flex-wrap"><button id="previewBuilderBtn" class="btn btn-outline-secondary"><i class="bi bi-eye me-1"></i>Vista previa</button><button id="saveConfigBtn" class="btn btn-dark"><i class="bi bi-save me-1"></i>Guardar cambios</button></div>
+            </div>
 
-          <div class="table-card mb-5">
-            <div class="p-3 border-bottom d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3"><div><h2 class="h6 mb-1">Respuestas individuales</h2><span id="visibleCount" class="small text-secondary"></span></div><div class="d-flex flex-wrap gap-2"><button id="deleteSelectedBtn" class="btn btn-sm btn-outline-danger" type="button" disabled><i class="bi bi-trash me-1"></i>Eliminar seleccionadas</button><button id="deleteFilteredBtn" class="btn btn-sm btn-outline-danger" type="button"><i class="bi bi-funnel me-1"></i>Eliminar filtradas</button></div></div>
-            <div class="table-responsive"><table class="table table-hover align-middle"><thead><tr><th><input id="selectAllResponses" class="form-check-input" type="checkbox"></th><th>Fecha</th><th>Agencia / actividad</th><th>Tipo</th><th>Problemas</th><th>Urg.</th><th>Imp.</th><th>Inversión</th><th>Problema crítico</th><th>Contacto</th><th>Acciones</th></tr></thead><tbody id="responsesTable"></tbody></table></div>
+            <div class="admin-editor-card mb-4">
+              <div class="card-body p-4">
+                <div class="d-flex justify-content-between align-items-start gap-3 mb-4"><div><h2 class="h5 mb-1">Identidad, publicación y portada</h2><p class="small text-secondary mb-0">El slug queda bloqueado para no romper enlaces ni separar respuestas históricas.</p></div><div class="form-check form-switch"><input id="segmentPublished" class="form-check-input" type="checkbox" role="switch"><label class="form-check-label fw-semibold" for="segmentPublished">Publicada</label></div></div>
+                <div class="row g-3">
+                  <div class="col-md-6"><label class="form-label">Nombre del segmento</label><input id="segmentName" class="form-control"></div>
+                  <div class="col-md-3"><label class="form-label">Nombre corto</label><input id="segmentShortName" class="form-control"></div>
+                  <div class="col-md-3"><label class="form-label">Slug / URL</label><input id="segmentSlug" class="form-control" readonly></div>
+                  <div class="col-12"><label class="form-label">Descripción interna</label><textarea id="segmentDescription" class="form-control" rows="2"></textarea></div>
+                  <div class="col-md-6"><label class="form-label">Nombre general de la plataforma</label><input id="appNameInput" class="form-control"></div>
+                  <div class="col-md-6"><label class="form-label">Texto del acceso al panel</label><input id="navAdminLabelInput" class="form-control"></div>
+                  <div class="col-md-6"><label class="form-label">Título principal</label><input id="heroTitleInput" class="form-control"></div>
+                  <div class="col-md-6"><label class="form-label">Texto superior</label><input id="eyebrowInput" class="form-control"></div>
+                  <div class="col-12"><label class="form-label">Introducción</label><textarea id="heroLeadInput" class="form-control" rows="3"></textarea></div>
+                  <div class="col-md-6"><label class="form-label">Título del recuadro explicativo</label><input id="briefTitleInput" class="form-control"></div>
+                  <div class="col-md-6"><label class="form-label">Insignias</label><input id="badgesInput" class="form-control" placeholder="Separadas por coma"></div>
+                  <div class="col-12"><label class="form-label">Texto del recuadro explicativo</label><textarea id="briefTextInput" class="form-control" rows="2"></textarea></div>
+                  <div class="col-12"><label class="form-label">Aclaración de privacidad o uso de datos</label><input id="briefFootnoteInput" class="form-control"></div>
+                  <div class="col-md-4"><label class="form-label">Título junto al botón</label><input id="submitTitleInput" class="form-control"></div>
+                  <div class="col-md-4"><label class="form-label">Ayuda junto al botón</label><input id="submitHelpInput" class="form-control"></div>
+                  <div class="col-md-4"><label class="form-label">Texto del botón</label><input id="submitButtonInput" class="form-control"></div>
+                  <div class="col-12"><label class="form-label">Mensaje luego del envío</label><input id="successMessageInput" class="form-control"></div>
+                  <div class="col-md-6"><label class="form-label">Pie de página izquierdo</label><input id="footerLeftInput" class="form-control"></div>
+                  <div class="col-md-6"><label class="form-label">Pie de página derecho</label><input id="footerRightInput" class="form-control"></div>
+                  <div class="col-md-3"><label class="form-label">Color principal</label><input id="accentInput" class="form-control form-control-color w-100" type="color"></div>
+                  <div class="col-md-3"><label class="form-label">Color de fondo</label><input id="backgroundInput" class="form-control form-control-color w-100" type="color"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center gap-3 mb-3">
+              <div><h2 class="h5 mb-1">Secciones y preguntas</h2><p class="small text-secondary mb-0">Podés agregar, eliminar, duplicar, activar y reordenar preguntas.</p></div>
+              <button id="addSectionBtn" class="btn btn-outline-secondary"><i class="bi bi-plus-lg me-1"></i>Agregar sección</button>
+            </div>
+            <div id="builderSections"></div>
+            <div class="sticky-save-bar"><span id="unsavedStatus" class="small text-secondary">Sin cambios pendientes</span><button id="saveConfigBtnBottom" class="btn btn-dark"><i class="bi bi-save me-1"></i>Guardar configuración</button></div>
           </div>
         </div>
       </section>
     </main>
   </div>
 
-  <div class="modal fade" id="responseDetailModal" tabindex="-1"><div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content"><div class="modal-header"><h2 class="modal-title h5">Detalle de respuesta</h2><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div id="responseDetailBody" class="modal-body"></div></div></div></div>
-  <div class="modal fade" id="deleteConfirmationModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-header border-0 pb-0"><div><p class="eyebrow text-danger mb-2">Acción irreversible</p><h2 class="modal-title h5 mb-0">Confirmar eliminación</h2></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body"><div class="alert alert-danger mb-3"><strong id="deleteConfirmationTitle">Vas a eliminar respuestas.</strong><div id="deleteConfirmationDetail" class="small mt-1"></div></div><p class="mb-2">Para continuar, escribí exactamente:</p><div class="confirmation-phrase mb-3">ELIMINAR DEFINITIVAMENTE</div><input id="deleteConfirmationInput" class="form-control" autocomplete="off" placeholder="Escribí la frase completa"></div><div class="modal-footer border-0 pt-0"><button class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button id="confirmDeleteBtn" class="btn btn-danger" disabled>Eliminar definitivamente</button></div></div></div></div>
+  <div class="modal fade" id="newSegmentModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered"><div class="modal-content">
+      <div class="modal-header"><div><h2 class="modal-title h5 mb-1">Crear nueva subweb</h2><p class="small text-secondary mb-0">Podés empezar desde cero o duplicar la estructura de otra.</p></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body"><form id="newSegmentForm"><div class="row g-3">
+        <div class="col-md-7"><label class="form-label">Nombre del segmento</label><input id="newSegmentName" class="form-control" placeholder="Ej. Guías de turismo" required></div>
+        <div class="col-md-5"><label class="form-label">Slug del enlace</label><input id="newSegmentSlug" class="form-control" placeholder="guias-turismo" required></div>
+        <div class="col-12"><label class="form-label">Plantilla inicial</label><select id="newSegmentTemplate" class="form-select"><option value="blank">Empezar con una estructura básica</option></select></div>
+        <div class="col-12"><label class="form-label">Descripción interna</label><textarea id="newSegmentDescription" class="form-control" rows="2" placeholder="Para qué público y objetivo se utilizará"></textarea></div>
+      </div></form></div>
+      <div class="modal-footer"><button class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button id="createSegmentBtn" class="btn btn-dark">Crear subweb</button></div>
+    </div></div>
+  </div>
 
-  <div class="toast-container position-fixed bottom-0 end-0 p-3"><div id="adminToast" class="toast align-items-center border-0" role="status"><div class="d-flex"><div class="toast-body" id="adminToastBody"></div><button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast"></button></div></div></div>
+  <div class="modal fade" id="responseModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
+      <div class="modal-header"><div><h2 class="modal-title h5 mb-1">Detalle de respuesta</h2><p id="responseMeta" class="small text-secondary mb-0"></p></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div id="responseDetail" class="modal-body"></div>
+      <div class="modal-footer"><button class="btn btn-outline-secondary" data-bs-dismiss="modal">Cerrar</button></div>
+    </div></div>
+  </div>
+
+  <div class="toast-container position-fixed bottom-0 end-0 p-3"><div id="adminToast" class="toast align-items-center border-0" role="status"><div class="d-flex"><div id="adminToastBody" class="toast-body"></div><button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast"></button></div></div></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
   <script src="config.js"></script>

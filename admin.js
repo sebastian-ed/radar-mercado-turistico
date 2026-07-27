@@ -1,191 +1,820 @@
-const U = window.SegmentConfigUtils;
+const U = window.SurveyUtils;
 let supabaseClient = null;
-let allRows = [];
-let filteredRows = [];
-let selectedIds = new Set();
-let activeSegmentSlug = 'agencias-viajes';
-let surveyConfig = null;
-let charts = {};
-let pendingDeleteIds = [];
+let segments = [];
+let responses = [];
+let filteredResponses = [];
+let activeRecord = null;
+let workingConfig = null;
+let analysisChart = null;
+let dirty = false;
+let slugTouched = false;
 
-const SIMPLE_EDITOR_FIELDS = [
-  ['page.appName','Nombre de la app'],['page.eyebrow','Eyebrow'],['page.heroTitle','Título principal','textarea'],['page.heroLead','Bajada principal','textarea'],
-  ['page.briefTitle','Título del recuadro'],['page.briefText','Texto del recuadro','textarea'],['page.briefFootnote','Nota del recuadro','textarea'],
-  ['page.submitTitle','Título de envío'],['page.submitHelp','Ayuda de envío','textarea'],['page.submitButton','Texto del botón'],['page.successMessage','Mensaje de éxito','textarea'],
-  ['fields.business_name.label','Pregunta: nombre de la actividad'],['fields.business_name.placeholder','Placeholder: nombre'],
-  ['fields.hair_on_fire.label','Pregunta: problema crítico','textarea'],['fields.hair_on_fire.placeholder','Placeholder: problema crítico','textarea'],
-  ['fields.current_workaround.label','Pregunta: solución actual','textarea'],['fields.estimated_loss.label','Pregunta: costo actual','textarea'],['fields.success_metric.label','Pregunta: resultado esperado','textarea'],
-  ['fields.top_problems.label','Pregunta: problemas prioritarios','textarea'],['fields.top_problems.helpText','Ayuda: problemas'],
-  ['fields.jobs_to_be_done.label','Pregunta: resultado funcional','textarea'],['fields.desired_services.label','Pregunta: tipos de apoyo','textarea'],
-  ['fields.evidence_notes.label','Pregunta: contexto adicional','textarea']
-];
-const OPTION_GROUPS = [
-  ['business_type','Tipo de operación'],['team_size','Tamaño del equipo'],['years_active','Antigüedad'],['sales_channel','Canal principal'],['decision_role','Rol de decisión'],['monthly_inquiries','Consultas mensuales'],
-  ['top_problems','Problemas prioritarios'],['jobs_to_be_done','Resultados buscados'],['willingness_to_pay','Disposición a invertir'],['budget_range','Rango de inversión'],['buying_timeline','Plazo'],['desired_services','Tipos de apoyo']
-];
+const QUESTION_TYPES = {
+  short_text: 'Texto corto',
+  long_text: 'Texto largo',
+  email: 'Email',
+  phone: 'Teléfono',
+  number: 'Número',
+  single_select: 'Selección única',
+  multi_select: 'Selección múltiple',
+  scale: 'Escala numérica',
+  consent: 'Casilla de aceptación'
+};
+const DATA_ROLES = {
+  '': 'Sin función especial',
+  primary_name: 'Nombre principal de la respuesta',
+  contact_name: 'Nombre de contacto',
+  contact_email: 'Email de contacto',
+  contact_phone: 'Teléfono de contacto',
+  contact_consent: 'Autorización de contacto'
+};
 
-function isConfigured(){ const c=window.APP_CONFIG||{}; return /^https:\/\/.+\.supabase\.co$/.test(c.supabaseUrl||'') && String(c.supabaseAnonKey||'').length>20; }
-function initSupabase(){ return isConfigured() && window.supabase ? window.supabase.createClient(window.APP_CONFIG.supabaseUrl,window.APP_CONFIG.supabaseAnonKey) : null; }
-async function init(){
-  supabaseClient=initSupabase(); hydrateSegmentSelector(); bindEvents();
-  if(!supabaseClient){ document.getElementById('loginConfigAlert').classList.remove('d-none'); return; }
-  const {data}=await supabaseClient.auth.getSession();
-  if(data?.session) await showDashboard(data.session.user.email); else showLogin();
-}
-function hydrateSegmentSelector(){
-  const select=document.getElementById('activeSegment');
-  select.innerHTML=(window.SEGMENT_REGISTRY||[]).filter(s=>s.enabled!==false).map(s=>`<option value="${escapeAttr(s.slug)}">${escapeHtml(s.name)}</option>`).join('');
-  activeSegmentSlug=select.value||'agencias-viajes'; updatePublicLink();
-}
-function updatePublicLink(){
-  const base=new URL('index.html',location.href); base.searchParams.set('segmento',activeSegmentSlug);
-  document.getElementById('publicLink').value=base.href;
-}
-function bindEvents(){
-  document.getElementById('loginForm').addEventListener('submit',handleLogin); document.getElementById('logoutBtn').addEventListener('click',logout);
-  document.getElementById('refreshBtn').addEventListener('click',loadRows); document.getElementById('exportBtn').addEventListener('click',exportCsv); document.getElementById('pdfBtn').addEventListener('click',exportPdf);
-  document.getElementById('activeSegment').addEventListener('change',async e=>{activeSegmentSlug=e.target.value; selectedIds.clear(); updatePublicLink(); await loadConfig(); applyFilters();});
-  document.getElementById('copyLinkBtn').addEventListener('click',copyPublicLink); document.getElementById('openLinkBtn').addEventListener('click',()=>window.open(document.getElementById('publicLink').value,'_blank'));
-  ['filterBusinessType','filterProvince','filterProblem'].forEach(id=>document.getElementById(id).addEventListener('change',applyFilters)); document.getElementById('filterSearch').addEventListener('input',applyFilters);
-  document.getElementById('saveConfigBtn').addEventListener('click',saveConfig); document.getElementById('reloadConfigBtn').addEventListener('click',loadConfig); document.getElementById('resetConfigBtn').addEventListener('click',resetConfig);
-  document.getElementById('deleteSelectedBtn').addEventListener('click',()=>openDelete([...selectedIds])); document.getElementById('deleteFilteredBtn').addEventListener('click',()=>openDelete(filteredRows.map(r=>r.id)));
-  document.getElementById('selectAllResponses').addEventListener('change',e=>{ filteredRows.forEach(r=>e.target.checked?selectedIds.add(r.id):selectedIds.delete(r.id)); renderTable(); });
-  document.getElementById('deleteConfirmationInput').addEventListener('input',syncDeleteButton); document.getElementById('confirmDeleteBtn').addEventListener('click',confirmDelete);
-}
-async function handleLogin(e){
-  e.preventDefault(); const form=new FormData(e.currentTarget); const btn=document.getElementById('loginBtn'); btn.disabled=true;
-  const {data,error}=await supabaseClient.auth.signInWithPassword({email:String(form.get('email')||'').trim(),password:String(form.get('password')||'')}); btn.disabled=false;
-  if(error){showToast(error.message,'danger');return;} await showDashboard(data.user.email);
-}
-function showLogin(){document.getElementById('loginSection').classList.remove('d-none');document.getElementById('dashboardSection').classList.add('d-none');}
-async function showDashboard(email){
-  document.getElementById('loginSection').classList.add('d-none'); document.getElementById('dashboardSection').classList.remove('d-none');
-  ['refreshBtn','pdfBtn','exportBtn','logoutBtn','copyLinkBtn'].forEach(id=>document.getElementById(id).classList.remove('d-none')); document.getElementById('userEmail').textContent=email||'';
-  await loadConfig(); await loadRows();
-}
-async function logout(){await supabaseClient.auth.signOut(); location.reload();}
-async function loadConfig(){
-  const base=window.DEFAULT_SEGMENT_CONFIGS?.[activeSegmentSlug]; if(!base){showToast('No existe configuración base para el segmento.','danger');return;}
-  surveyConfig=U.clone(base);
-  try { const {data,error}=await supabaseClient.from('market_survey_configs').select('content').eq('segment_slug',activeSegmentSlug).maybeSingle(); if(error) throw error; if(data?.content&&Object.keys(data.content).length) surveyConfig=U.mergeDeep(surveyConfig,data.content); }
-  catch(error){ showToast(`Configuración local activa: ${error.message}`,'warning'); }
-  applyAdminContent(); renderEditor(); hydrateFilters(); renderDashboard();
-}
-function applyAdminContent(){
-  const a=surveyConfig.admin||{}; document.title=a.title||'Panel admin'; setText('adminBrand',surveyConfig.page.appName); setText('adminSubtitle',a.subtitle); setText('loginEyebrow',a.loginEyebrow); setText('loginTitle',a.loginTitle); setText('loginText',a.loginText); setText('loginHelp',a.loginHelp);
-}
-async function loadRows(){
-  try{ const {data,error}=await supabaseClient.from('market_research_responses').select('*').order('created_at',{ascending:false}); if(error) throw error; allRows=data||[]; selectedIds.clear(); hydrateFilters(); applyFilters(); }
-  catch(error){showToast(`No se pudieron cargar respuestas: ${error.message}`,'danger');}
-}
-function hydrateFilters(){
-  if(!surveyConfig)return;
-  fillSelect('filterBusinessType',unique(allRows.filter(r=>r.segment_slug===activeSegmentSlug).map(r=>r.business_type).filter(Boolean)).map(v=>[v,U.optionLabel(surveyConfig,'business_type',v)]),'Todos');
-  fillSelect('filterProvince',unique(allRows.filter(r=>r.segment_slug===activeSegmentSlug).map(r=>r.province).filter(Boolean)).map(v=>[v,v]),'Todas');
-  fillSelect('filterProblem',U.getOptions(surveyConfig,'top_problems',true).map(o=>[o.id,o.label]),'Todos');
-}
-function fillSelect(id,entries,first){ const el=document.getElementById(id); const current=el.value; el.innerHTML=`<option value="">${escapeHtml(first)}</option>`+entries.map(([v,l])=>`<option value="${escapeAttr(v)}">${escapeHtml(l)}</option>`).join(''); if([...el.options].some(o=>o.value===current))el.value=current; }
-function applyFilters(){
-  if(!surveyConfig)return;
-  const type=document.getElementById('filterBusinessType').value, province=document.getElementById('filterProvince').value, problem=document.getElementById('filterProblem').value, search=normalize(document.getElementById('filterSearch').value);
-  filteredRows=allRows.filter(r=>{
-    if(r.segment_slug!==activeSegmentSlug)return false;
-    if(type&&r.business_type!==type)return false; if(province&&r.province!==province)return false; if(problem&&!(r.top_problems||[]).includes(problem))return false;
-    const hay=[r.business_name,r.city,r.hair_on_fire,r.current_workaround,r.estimated_loss,r.success_metric,r.evidence_notes,(r.top_problems||[]).map(v=>U.optionLabel(surveyConfig,'top_problems',v)).join(' '),(r.desired_services||[]).map(v=>U.optionLabel(surveyConfig,'desired_services',v)).join(' ')].join(' ');
-    return !search||normalize(hay).includes(search);
+async function init() {
+  bindStaticEvents();
+  const cfg = window.APP_CONFIG || {};
+  if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) {
+    document.getElementById('loginConfigAlert').classList.remove('d-none');
+    return;
+  }
+  supabaseClient = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+  const { data: { session } } = await supabaseClient.auth.getSession();
+  if (session?.user) await enterDashboard(session.user);
+  supabaseClient.auth.onAuthStateChange((_event, sessionState) => {
+    if (!sessionState?.user) showLogin();
   });
-  [...selectedIds].forEach(id=>{if(!filteredRows.some(r=>r.id===id))selectedIds.delete(id);}); renderDashboard();
 }
-function renderDashboard(){
-  if(!surveyConfig)return;
-  document.getElementById('emptyState').classList.toggle('d-none',filteredRows.length>0); document.getElementById('dashboardContent').classList.toggle('d-none',filteredRows.length===0);
-  renderMetrics(); renderCharts(); renderOpportunities(); renderKeywords(); renderVerbatims(); renderTable();
-}
-function renderMetrics(){
-  setText('metricTotal',filteredRows.length); setText('metricBusinesses',unique(filteredRows.map(r=>normalize(r.business_name)).filter(Boolean)).length);
-  setText('metricUrgency',avg(filteredRows.map(r=>Number(r.urgency)).filter(Boolean)).toFixed(1));
-  const positive=filteredRows.filter(isPositivePayIntent).length; setText('metricPayIntent',filteredRows.length?`${Math.round(positive/filteredRows.length*100)}%`:'0%');
-}
-function countArray(rows,key){const map=new Map();rows.forEach(r=>(r[key]||[]).forEach(v=>map.set(v,(map.get(v)||0)+1)));return map;}
-function countSingle(rows,key){const map=new Map();rows.forEach(r=>{const v=r[key];if(v)map.set(v,(map.get(v)||0)+1)});return map;}
-function topEntries(map,n=8){return [...map.entries()].sort((a,b)=>b[1]-a[1]).slice(0,n);}
-function renderCharts(){
-  const probs=topEntries(countArray(filteredRows,'top_problems')); barChart('problemsChart',probs.map(x=>U.optionLabel(surveyConfig,'top_problems',x[0])),probs.map(x=>x[1]),'Respuestas');
-  const serv=topEntries(countArray(filteredRows,'desired_services')); barChart('servicesChart',serv.map(x=>U.optionLabel(surveyConfig,'desired_services',x[0])),serv.map(x=>x[1]),'Respuestas');
-  const pay=topEntries(countSingle(filteredRows,'willingness_to_pay'),20); doughnutChart('payChart',pay.map(x=>U.optionLabel(surveyConfig,'willingness_to_pay',x[0])),pay.map(x=>x[1]));
-  scatterChart('matrixChart',filteredRows.map(r=>({x:Number(r.urgency)||0,y:Number(r.impact)||0,label:r.business_name||'Respuesta'})).filter(p=>p.x&&p.y));
-}
-function baseChart(id,type,data,options){charts[id]?.destroy(); const ctx=document.getElementById(id); if(!ctx)return; charts[id]=new Chart(ctx,{type,data,options});}
-function barChart(id,labels,values,label){baseChart(id,'bar',{labels,datasets:[{label,data:values}]},{indexAxis:'y',responsive:true,plugins:{legend:{display:false}},scales:{x:{beginAtZero:true,ticks:{precision:0}}}});}
-function doughnutChart(id,labels,values){baseChart(id,'doughnut',{labels,datasets:[{data:values}]},{responsive:true,plugins:{legend:{position:'bottom'}}});}
-function scatterChart(id,points){baseChart(id,'scatter',{datasets:[{label:'Respuestas',data:points}]},{responsive:true,plugins:{tooltip:{callbacks:{label:c=>`${c.raw.label}: urgencia ${c.raw.x}, impacto ${c.raw.y}`}}},scales:{x:{min:0.5,max:5.5,title:{display:true,text:'Urgencia'},ticks:{stepSize:1}},y:{min:0.5,max:5.5,title:{display:true,text:'Impacto'},ticks:{stepSize:1}}}});}
-function renderOpportunities(){
-  const map=new Map(); filteredRows.forEach(r=>(r.top_problems||[]).forEach(problem=>{const item=map.get(problem)||{problem,count:0,urgency:0,impact:0,pay:0}; item.count++;item.urgency+=Number(r.urgency)||0;item.impact+=Number(r.impact)||0;item.pay+=isPositivePayIntent(r)?1:0;map.set(problem,item);}));
-  const items=[...map.values()].map(i=>{const score=i.count*((i.urgency+i.impact)/(i.count*10))*((i.pay/i.count)+0.5);return{...i,score};}).sort((a,b)=>b.score-a.score).slice(0,8);
-  document.getElementById('opportunitiesList').innerHTML=items.length?items.map((i,idx)=>`<div class="opportunity-item"><div class="opportunity-rank">${idx+1}</div><div><strong>${escapeHtml(U.optionLabel(surveyConfig,'top_problems',i.problem))}</strong><div class="small text-secondary">${i.count} menciones · urgencia ${ (i.urgency/i.count).toFixed(1) } · impacto ${ (i.impact/i.count).toFixed(1) } · inversión ${Math.round(i.pay/i.count*100)}%</div></div><div class="opportunity-score">${i.score.toFixed(1)}</div></div>`).join(''):'<p class="text-secondary mb-0">Sin datos suficientes.</p>';
-}
-function renderKeywords(){const text=filteredRows.map(r=>[r.hair_on_fire,r.current_workaround,r.estimated_loss,r.success_metric,r.evidence_notes].join(' ')).join(' ');const words=wordFrequency(text).slice(0,24);document.getElementById('keywordsList').innerHTML=words.length?words.map(([w,n])=>`<span>${escapeHtml(w)} <small>${n}</small></span>`).join(''):'<span class="text-secondary">Sin datos</span>';}
-function wordFrequency(text){const stop=new Set('para como este esta esto desde donde cuando porque pero una uno unos unas que del las los con por sin sus muy más mas hoy hay ser son fue algo cada cual quien qué cómo tu vos agencia agencias viaje viajes problema solucion solución'.split(' '));const map=new Map();normalize(text).replace(/[^a-z0-9ñáéíóúü\s]/g,' ').split(/\s+/).filter(w=>w.length>3&&!stop.has(w)).forEach(w=>map.set(w,(map.get(w)||0)+1));return [...map.entries()].sort((a,b)=>b[1]-a[1]);}
-function renderVerbatims(){const items=filteredRows.filter(r=>r.hair_on_fire).slice(0,6);document.getElementById('verbatimList').innerHTML=items.length?items.map(r=>`<blockquote>“${escapeHtml(r.hair_on_fire)}”<br><span class="small text-secondary">${escapeHtml(r.business_name||'')} · U${r.urgency}/I${r.impact}</span></blockquote>`).join(''):'<p class="text-secondary mb-0">Sin respuestas abiertas.</p>';}
-function renderTable(){
-  setText('visibleCount',`${filteredRows.length} respuestas visibles`); const body=document.getElementById('responsesTable');
-  body.innerHTML=filteredRows.map(r=>`<tr><td><input class="form-check-input row-check" type="checkbox" data-id="${r.id}" ${selectedIds.has(r.id)?'checked':''}></td><td>${formatDate(r.created_at)}</td><td><strong>${escapeHtml(r.business_name||'')}</strong><br><span class="small text-secondary">${escapeHtml([r.city,r.province].filter(Boolean).join(', '))}</span></td><td>${escapeHtml(U.optionLabel(surveyConfig,'business_type',r.business_type))}</td><td>${escapeHtml(U.optionLabels(surveyConfig,'top_problems',r.top_problems).slice(0,2).join(' · '))}${(r.top_problems||[]).length>2?` <span class="badge text-bg-light">+${r.top_problems.length-2}</span>`:''}</td><td>${r.urgency||'-'}</td><td>${r.impact||'-'}</td><td>${escapeHtml(U.optionLabel(surveyConfig,'willingness_to_pay',r.willingness_to_pay))}</td><td class="table-text-cell">${escapeHtml(r.hair_on_fire||'')}</td><td>${renderContact(r)}</td><td><div class="d-flex gap-1"><button class="btn btn-sm btn-outline-secondary view-btn" data-id="${r.id}" title="Ver"><i class="bi bi-eye"></i></button><button class="btn btn-sm btn-outline-danger delete-btn" data-id="${r.id}" title="Eliminar"><i class="bi bi-trash"></i></button></div></td></tr>`).join('');
-  body.querySelectorAll('.row-check').forEach(el=>el.addEventListener('change',e=>{const id=Number(e.target.dataset.id);e.target.checked?selectedIds.add(id):selectedIds.delete(id);syncSelection();}));
-  body.querySelectorAll('.view-btn').forEach(el=>el.addEventListener('click',()=>showDetail(Number(el.dataset.id)))); body.querySelectorAll('.delete-btn').forEach(el=>el.addEventListener('click',()=>openDelete([Number(el.dataset.id)])));
-  syncSelection();
-}
-function renderContact(r){const parts=[];if(r.respondent_name)parts.push(escapeHtml(r.respondent_name));if(r.email)parts.push(`<a href="mailto:${escapeAttr(r.email)}">${escapeHtml(r.email)}</a>`);if(r.phone)parts.push(`<a href="tel:${escapeAttr(r.phone)}">${escapeHtml(r.phone)}</a>`);return parts.join('<br>')||'<span class="text-secondary">—</span>';}
-function showDetail(id){
-  const r=allRows.find(x=>x.id===id);if(!r)return;
-  const rows=[['Segmento',r.segment_slug],['Agencia / actividad',r.business_name],['Provincia',r.province],['Ciudad',r.city],['Tipo de operación',opt('business_type',r.business_type)],['Equipo',opt('team_size',r.team_size)],['Antigüedad',opt('years_active',r.years_active)],['Canal',opt('sales_channel',r.sales_channel)],['Rol de decisión',opt('decision_role',r.decision_role)],['Cargo',r.role_title],['Consultas mensuales',opt('monthly_inquiries',r.monthly_inquiries)],['Problemas',opts('top_problems',r.top_problems)],['Otro problema',r.top_problem_other],['Problema crítico',r.hair_on_fire],['Cómo lo resuelve hoy',r.current_workaround],['Costo actual',r.estimated_loss],['Resultado esperado',r.success_metric],['Resultados funcionales',opts('jobs_to_be_done',r.jobs_to_be_done)],['Urgencia',r.urgency],['Impacto',r.impact],['Disposición a invertir',opt('willingness_to_pay',r.willingness_to_pay)],['Rango',opt('budget_range',r.budget_range)],['Plazo',opt('buying_timeline',r.buying_timeline)],['Apoyos',opts('desired_services',r.desired_services)],['Otro apoyo',r.desired_service_other],['Contexto adicional',r.evidence_notes],['Nombre',r.respondent_name],['Email',r.email],['Teléfono',r.phone],['Acepta contacto',r.contact_ok?'Sí':'No']];
-  document.getElementById('responseDetailBody').innerHTML=`<div class="detail-grid">${rows.filter(x=>x[1]!==null&&x[1]!==undefined&&x[1]!=='').map(([k,v])=>`<div><span>${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`).join('')}</div>`;
-  bootstrap.Modal.getOrCreateInstance('#responseDetailModal').show();
-}
-function opt(field,v){return U.optionLabel(surveyConfig,field,v);}function opts(field,v){return U.optionLabels(surveyConfig,field,v).join(' · ');}
-function syncSelection(){document.getElementById('deleteSelectedBtn').disabled=selectedIds.size===0;const all=filteredRows.length>0&&filteredRows.every(r=>selectedIds.has(r.id));document.getElementById('selectAllResponses').checked=all;}
-function openDelete(ids){pendingDeleteIds=unique(ids.filter(Boolean));if(!pendingDeleteIds.length){showToast('No hay respuestas para eliminar.','warning');return;}document.getElementById('deleteConfirmationTitle').textContent=`Vas a eliminar ${pendingDeleteIds.length} respuesta${pendingDeleteIds.length===1?'':'s'}.`;document.getElementById('deleteConfirmationDetail').textContent='Esta acción no se puede deshacer.';document.getElementById('deleteConfirmationInput').value='';syncDeleteButton();bootstrap.Modal.getOrCreateInstance('#deleteConfirmationModal').show();}
-function syncDeleteButton(){document.getElementById('confirmDeleteBtn').disabled=document.getElementById('deleteConfirmationInput').value!=='ELIMINAR DEFINITIVAMENTE';}
-async function confirmDelete(){const btn=document.getElementById('confirmDeleteBtn');btn.disabled=true;const {error}=await supabaseClient.from('market_research_responses').delete().in('id',pendingDeleteIds);if(error){showToast(error.message,'danger');return;}bootstrap.Modal.getInstance('#deleteConfirmationModal')?.hide();showToast('Respuestas eliminadas.','success');await loadRows();}
-function renderEditor(){
-  const root=document.getElementById('contentEditor');
-  const basics=SIMPLE_EDITOR_FIELDS.map(([path,label,type='text'])=>editorControl(path,label,type)).join('');
-  const sections=(surveyConfig.sections||[]).map((s,i)=>`<div class="editor-section-card"><h4>Sección ${i+1}</h4>${editorControl(`sections.${i}.title`,'Título')}${editorControl(`sections.${i}.description`,'Descripción','textarea')}</div>`).join('');
-  const options=OPTION_GROUPS.map(([key,title])=>optionGroup(key,title)).join('');
-  root.innerHTML=`<div class="accordion" id="editorAccordion">${accordion('ed-basic','Textos principales',`<div class="row g-3">${basics}</div>`,true)}${accordion('ed-sections','Secciones',sections)}${accordion('ed-options','Opciones de respuesta',options)}</div>`;
-}
-function accordion(id,title,body,open=false){return `<div class="accordion-item"><h3 class="accordion-header"><button class="accordion-button ${open?'':'collapsed'}" type="button" data-bs-toggle="collapse" data-bs-target="#${id}">${escapeHtml(title)}</button></h3><div id="${id}" class="accordion-collapse collapse ${open?'show':''}" data-bs-parent="#editorAccordion"><div class="accordion-body">${body}</div></div></div>`;}
-function editorControl(path,label,type='text'){
-  const value=U.getPath(surveyConfig,path,''); const isArea=type==='textarea'; return `<div class="col-md-6"><label class="form-label small fw-semibold">${escapeHtml(label)}</label>${isArea?`<textarea class="form-control editor-value" data-path="${escapeAttr(path)}" rows="3">${escapeHtml(value)}</textarea>`:`<input class="form-control editor-value" data-path="${escapeAttr(path)}" value="${escapeAttr(value)}">`}</div>`;
-}
-function optionGroup(fieldKey,title){const field=surveyConfig.fields[fieldKey]||{};const options=U.getOptions(surveyConfig,fieldKey);return `<div class="editor-option-group"><div class="d-flex justify-content-between align-items-center mb-2"><h4>${escapeHtml(title)}</h4><button class="btn btn-sm btn-outline-secondary add-option" data-field="${escapeAttr(fieldKey)}" type="button">Agregar opción</button></div><div data-option-list="${escapeAttr(fieldKey)}">${options.map(o=>optionRow(fieldKey,o)).join('')}</div></div>`;}
-function optionRow(fieldKey,o){return `<div class="editor-option-row" data-field="${escapeAttr(fieldKey)}" data-id="${escapeAttr(o.id)}"><div><label class="small text-secondary">ID interno</label><input class="form-control form-control-sm" value="${escapeAttr(o.id)}" disabled></div><div><label class="small text-secondary">Texto visible</label><input class="form-control form-control-sm option-label" value="${escapeAttr(o.label)}"></div><div><label class="small text-secondary">Ayuda</label><input class="form-control form-control-sm option-help" value="${escapeAttr(o.help||'')}"></div><div class="form-check form-switch mt-4"><input class="form-check-input option-active" type="checkbox" ${o.active!==false?'checked':''}><label class="form-check-label small">Activa</label></div></div>`;}
-function collectEditor(){
-  const next=U.clone(surveyConfig); document.querySelectorAll('.editor-value').forEach(el=>U.setPath(next,el.dataset.path,el.value));
-  OPTION_GROUPS.forEach(([fieldKey])=>{const rows=[...document.querySelectorAll(`.editor-option-row[data-field="${cssEscape(fieldKey)}"]`)];next.fields[fieldKey].options=rows.map(row=>({id:row.dataset.id,label:row.querySelector('.option-label').value.trim(),help:row.querySelector('.option-help').value.trim(),active:row.querySelector('.option-active').checked}));}); return next;
-}
-async function saveConfig(){surveyConfig=collectEditor();const {error}=await supabaseClient.from('market_survey_configs').upsert({segment_slug:activeSegmentSlug,content:surveyConfig,updated_at:new Date().toISOString()});if(error){showToast(error.message,'danger');return;}showToast('Contenido guardado.','success');hydrateFilters();renderDashboard();}
-async function resetConfig(){if(!confirm('Se restaurará el contenido base del segmento. Las respuestas no se eliminan.'))return;const base=U.clone(window.DEFAULT_SEGMENT_CONFIGS[activeSegmentSlug]);const {error}=await supabaseClient.from('market_survey_configs').upsert({segment_slug:activeSegmentSlug,content:base,updated_at:new Date().toISOString()});if(error){showToast(error.message,'danger');return;}surveyConfig=base;renderEditor();hydrateFilters();renderDashboard();showToast('Contenido base restaurado.','success');}
-async function copyPublicLink(){try{await navigator.clipboard.writeText(document.getElementById('publicLink').value);showToast('Enlace copiado.','success');}catch{showToast('No se pudo copiar automáticamente.','warning');}}
-function exportCsv(){
-  const headers=['created_at','segment_slug','business_name','province','city','business_type','team_size','years_active','sales_channel','decision_role','role_title','monthly_inquiries','top_problems','top_problem_other','hair_on_fire','current_workaround','estimated_loss','success_metric','jobs_to_be_done','urgency','impact','willingness_to_pay','budget_range','buying_timeline','desired_services','desired_service_other','evidence_notes','respondent_name','email','phone','contact_ok'];
-  const lines=[headers.join(','),...filteredRows.map(r=>headers.map(h=>csvEscape(exportValue(r,h))).join(','))];downloadBlob(lines.join('\n'),`respuestas_${activeSegmentSlug}_${dateSlug()}.csv`,'text/csv;charset=utf-8;');
-}
-function exportValue(r,h){if(['top_problems','jobs_to_be_done','desired_services'].includes(h))return opts(h,r[h]);if(['business_type','team_size','years_active','sales_channel','decision_role','monthly_inquiries','willingness_to_pay','budget_range','buying_timeline'].includes(h))return opt(h,r[h]);return r[h]??'';}
-function exportPdf(){
-  if(!filteredRows.length){showToast('No hay respuestas visibles para exportar.','warning');return;}
-  const {jsPDF}=window.jspdf;const doc=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});doc.setFontSize(18);doc.text('Radar de Mercado Turístico',14,16);doc.setFontSize(11);doc.text(`Segmento: ${surveyConfig.segment.name}`,14,23);doc.text(`Respuestas visibles: ${filteredRows.length} · Generado: ${new Date().toLocaleString('es-AR')}`,14,29);
-  const summary=topEntries(countArray(filteredRows,'top_problems'),8).map(([id,count])=>[U.optionLabel(surveyConfig,'top_problems',id),count]);doc.autoTable({startY:35,head:[['Problemas más frecuentes','Menciones']],body:summary,theme:'grid'});
-  doc.addPage();doc.setFontSize(15);doc.text('Respuestas individuales',14,16);doc.autoTable({startY:22,head:[['Fecha','Agencia','Tipo','Problema crítico','Urg.','Imp.','Inversión']],body:filteredRows.map(r=>[formatDate(r.created_at),r.business_name,opt('business_type',r.business_type),r.hair_on_fire,r.urgency,r.impact,opt('willingness_to_pay',r.willingness_to_pay)]),styles:{fontSize:7,cellPadding:1.5},columnStyles:{3:{cellWidth:95}},theme:'grid'});doc.save(`informe_${activeSegmentSlug}_${dateSlug()}.pdf`);
-}
-function downloadBlob(content,name,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();URL.revokeObjectURL(a.href);}
-function csvEscape(v){const s=String(v??'');return /[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s;}
-function isPositivePayIntent(r){return ['si_presupuesto','si_retorno_claro','probablemente_piloto'].includes(r.willingness_to_pay);}
-function avg(v){return v.length?v.reduce((a,b)=>a+b,0)/v.length:0;}function unique(v){return [...new Set(v)];}
-function normalize(v){return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();}
-function formatDate(v){return v?new Date(v).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}):'';}function dateSlug(){return new Date().toISOString().slice(0,10);}
-function setText(id,v){const el=document.getElementById(id);if(el)el.textContent=v??'';}
-function showToast(message,type='default'){const el=document.getElementById('adminToast');document.getElementById('adminToastBody').textContent=message;el.classList.remove('bg-danger','bg-success','bg-warning','text-dark');if(type==='danger')el.classList.add('bg-danger');if(type==='success')el.classList.add('bg-success');if(type==='warning')el.classList.add('bg-warning','text-dark');bootstrap.Toast.getOrCreateInstance(el,{delay:4500}).show();}
-function escapeHtml(v){return String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}function escapeAttr(v){return escapeHtml(v).replace(/'/g,'&#39;');}function cssEscape(v){return window.CSS?.escape?CSS.escape(String(v)):String(v).replace(/[^a-zA-Z0-9_-]/g,'\\$&');}
 
-document.addEventListener('click',e=>{const btn=e.target.closest('.add-option');if(!btn)return;const fieldKey=btn.dataset.field;const list=document.querySelector(`[data-option-list="${cssEscape(fieldKey)}"]`);const label=prompt('Texto visible de la nueva opción:');if(!label)return;const id=U.slugify(label,fieldKey);list.insertAdjacentHTML('beforeend',optionRow(fieldKey,{id,label,help:'',active:true}));});
-document.addEventListener('DOMContentLoaded',init);
+function bindStaticEvents() {
+  document.getElementById('loginForm').addEventListener('submit', login);
+  document.getElementById('logoutBtn').addEventListener('click', logout);
+  document.getElementById('activeSegment').addEventListener('change', event => activateSegment(event.target.value));
+  ['copyLinkBtn','copyPublicLinkBtn'].forEach(id => document.getElementById(id).addEventListener('click', copyPublicLink));
+  ['openLinkBtnHeader','openPublicLinkBtn','previewBuilderBtn'].forEach(id => document.getElementById(id).addEventListener('click', openPublicLink));
+  document.getElementById('newSegmentBtn').addEventListener('click', () => openNewSegmentModal());
+  document.getElementById('duplicateSegmentBtn').addEventListener('click', () => openNewSegmentModal(activeRecord?.segment_slug));
+  document.getElementById('deleteSegmentBtn').addEventListener('click', deleteActiveSegment);
+  document.getElementById('createSegmentBtn').addEventListener('click', createSegment);
+  document.getElementById('newSegmentName').addEventListener('input', event => {
+    if (!slugTouched) document.getElementById('newSegmentSlug').value = U.slugify(event.target.value);
+  });
+  document.getElementById('newSegmentSlug').addEventListener('input', event => {
+    slugTouched = true;
+    event.target.value = U.slugify(event.target.value);
+  });
+  ['saveConfigBtn','saveConfigBtnBottom'].forEach(id => document.getElementById(id).addEventListener('click', saveConfiguration));
+  document.getElementById('addSectionBtn').addEventListener('click', addSection);
+  document.getElementById('builderSections').addEventListener('click', handleBuilderClick);
+  document.getElementById('builderSections').addEventListener('change', handleBuilderChange);
+  document.getElementById('builderSections').addEventListener('input', markDirty);
+  document.querySelectorAll('#builderPane input, #builderPane textarea, #builderPane select').forEach(element => element.addEventListener('input', markDirty));
+  document.getElementById('refreshBtn').addEventListener('click', loadResponses);
+  document.getElementById('analysisQuestion').addEventListener('change', renderAnalysisChart);
+  ['searchFilter','dateFrom','dateTo'].forEach(id => document.getElementById(id).addEventListener('input', applyFilters));
+  document.getElementById('clearFiltersBtn').addEventListener('click', clearFilters);
+  document.getElementById('exportBtn').addEventListener('click', exportCsv);
+  document.getElementById('pdfBtn').addEventListener('click', exportPdf);
+  document.getElementById('responsesBody').addEventListener('click', handleResponseAction);
+  window.addEventListener('beforeunload', event => {
+    if (!dirty) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+}
+
+async function login(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (!form.checkValidity()) { form.classList.add('was-validated'); return; }
+  const button = document.getElementById('loginBtn');
+  button.disabled = true;
+  button.textContent = 'Ingresando…';
+  const data = new FormData(form);
+  const { data: authData, error } = await supabaseClient.auth.signInWithPassword({ email: data.get('email'), password: data.get('password') });
+  button.disabled = false;
+  button.textContent = 'Ingresar';
+  if (error) { showToast(error.message, 'danger'); return; }
+  await enterDashboard(authData.user);
+}
+
+async function logout() {
+  if (dirty && !confirm('Hay cambios sin guardar. ¿Salir igualmente?')) return;
+  await supabaseClient.auth.signOut();
+  showLogin();
+}
+
+function showLogin() {
+  document.getElementById('loginSection').classList.remove('d-none');
+  document.getElementById('dashboardSection').classList.add('d-none');
+  ['logoutBtn','copyLinkBtn','openLinkBtnHeader'].forEach(id => document.getElementById(id).classList.add('d-none'));
+}
+
+async function enterDashboard(user) {
+  document.getElementById('loginSection').classList.add('d-none');
+  document.getElementById('dashboardSection').classList.remove('d-none');
+  document.getElementById('userEmail').textContent = user.email || '';
+  ['logoutBtn','copyLinkBtn','openLinkBtnHeader'].forEach(id => document.getElementById(id).classList.remove('d-none'));
+  await Promise.all([loadSegments(), loadResponses(false)]);
+}
+
+async function loadSegments(preferredSlug = null) {
+  const { data, error } = await supabaseClient
+    .from('market_survey_configs')
+    .select('*')
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true });
+  if (error) { showToast(error.message, 'danger'); return; }
+  segments = data || [];
+  if (!segments.length) {
+    const seed = U.clone(window.DEFAULT_SURVEY_TEMPLATE);
+    const { data: inserted, error: seedError } = await supabaseClient.from('market_survey_configs').insert({
+      segment_slug: seed.segment.slug,
+      name: seed.segment.name,
+      short_name: seed.segment.shortName,
+      description: seed.page.metaDescription,
+      is_published: false,
+      content: seed
+    }).select().single();
+    if (seedError) { showToast(`No se pudo crear la plantilla inicial: ${seedError.message}`, 'danger'); return; }
+    segments = [inserted];
+  }
+  populateSegmentSelector();
+  populateTemplateSelector();
+  const nextSlug = preferredSlug || activeRecord?.segment_slug || segments[0]?.segment_slug;
+  await activateSegment(nextSlug, false);
+}
+
+function populateSegmentSelector() {
+  const select = document.getElementById('activeSegment');
+  select.innerHTML = segments.map(segment => `<option value="${U.escapeAttr(segment.segment_slug)}">${U.escapeHtml(segment.name)}${segment.is_published ? ' · Publicada' : ' · Borrador'}</option>`).join('');
+}
+
+function populateTemplateSelector() {
+  const select = document.getElementById('newSegmentTemplate');
+  select.innerHTML = '<option value="blank">Empezar con una estructura básica</option>' + segments.map(segment => `<option value="${U.escapeAttr(segment.segment_slug)}">Duplicar: ${U.escapeHtml(segment.name)}</option>`).join('');
+}
+
+async function activateSegment(slug, warn = true) {
+  if (!slug) return;
+  if (warn && dirty && !confirm('Hay cambios sin guardar. ¿Cambiar de subweb y descartarlos?')) {
+    document.getElementById('activeSegment').value = activeRecord?.segment_slug || '';
+    return;
+  }
+  activeRecord = segments.find(segment => segment.segment_slug === slug) || segments[0];
+  if (!activeRecord) return;
+  workingConfig = normalizeConfig(activeRecord);
+  dirty = false;
+  document.getElementById('activeSegment').value = activeRecord.segment_slug;
+  hydrateSegmentHeader();
+  hydrateGeneralEditor();
+  renderBuilder();
+  hydrateAnalysisQuestionSelect();
+  applyFilters();
+  setDirtyStatus();
+}
+
+function normalizeConfig(record) {
+  const incoming = record.content || {};
+  if (incoming.version >= 2 && Array.isArray(incoming.sections)) return U.clone(incoming);
+  const fallback = U.clone(window.DEFAULT_SURVEY_TEMPLATE);
+  fallback.segment.slug = record.segment_slug;
+  fallback.segment.name = record.name || record.segment_slug;
+  fallback.segment.shortName = record.short_name || record.name || record.segment_slug;
+  fallback.segment.publicPath = `index.html?segmento=${record.segment_slug}`;
+  return fallback;
+}
+
+function hydrateSegmentHeader() {
+  const link = getPublicLink();
+  document.getElementById('publicLink').value = link;
+  const badge = document.getElementById('publishBadge');
+  badge.textContent = activeRecord.is_published ? 'Publicada' : 'Borrador';
+  badge.className = `badge ${activeRecord.is_published ? 'text-bg-success' : 'text-bg-secondary'}`;
+  document.getElementById('segmentStatusText').textContent = activeRecord.is_published
+    ? 'El enlace está disponible públicamente.'
+    : 'Solo puede abrirse como vista previa mientras permanezca en borrador.';
+}
+
+function hydrateGeneralEditor() {
+  const page = workingConfig.page || {};
+  setValue('segmentName', activeRecord.name || workingConfig.segment?.name);
+  setValue('segmentShortName', activeRecord.short_name || workingConfig.segment?.shortName);
+  setValue('segmentSlug', activeRecord.segment_slug);
+  setValue('segmentDescription', activeRecord.description || '');
+  document.getElementById('segmentPublished').checked = Boolean(activeRecord.is_published);
+  setValue('appNameInput', page.appName);
+  setValue('navAdminLabelInput', page.navAdminLabel);
+  setValue('heroTitleInput', page.heroTitle);
+  setValue('eyebrowInput', page.eyebrow);
+  setValue('heroLeadInput', page.heroLead);
+  setValue('briefTitleInput', page.briefTitle);
+  setValue('briefTextInput', page.briefText);
+  setValue('briefFootnoteInput', page.briefFootnote || page.privacyText);
+  setValue('badgesInput', (page.badges || []).join(', '));
+  setValue('submitTitleInput', page.submitTitle);
+  setValue('submitHelpInput', page.submitHelp);
+  setValue('submitButtonInput', page.submitButton);
+  setValue('successMessageInput', page.successMessage);
+  setValue('footerLeftInput', page.footerLeft);
+  setValue('footerRightInput', page.footerRight);
+  setValue('accentInput', workingConfig.theme?.accent || '#2f4a60');
+  setValue('backgroundInput', workingConfig.theme?.background || '#f5f7fa');
+}
+
+function renderBuilder() {
+  const host = document.getElementById('builderSections');
+  host.innerHTML = (workingConfig.sections || []).map((section, index) => renderSectionBuilder(section, index)).join('');
+  host.querySelectorAll('.question-builder-card').forEach(updateQuestionCardVisibility);
+}
+
+function renderSectionBuilder(section, index) {
+  return `<div class="section-builder-card" data-section-id="${U.escapeAttr(section.id)}">
+    <div class="section-builder-header">
+      <div class="section-number">${index + 1}</div>
+      <div class="flex-grow-1 row g-2">
+        <div class="col-lg-5"><label class="form-label small">Título de la sección</label><input class="form-control section-title" value="${U.escapeAttr(section.title || '')}"></div>
+        <div class="col-lg-7"><label class="form-label small">Descripción</label><input class="form-control section-description" value="${U.escapeAttr(section.description || '')}"></div>
+      </div>
+      <div class="section-actions">
+        <label class="form-check form-switch mb-0"><input class="form-check-input section-active" type="checkbox" ${section.active !== false ? 'checked' : ''}><span class="small">Activa</span></label>
+        <button class="btn btn-sm btn-light" data-action="section-up" title="Subir"><i class="bi bi-arrow-up"></i></button>
+        <button class="btn btn-sm btn-light" data-action="section-down" title="Bajar"><i class="bi bi-arrow-down"></i></button>
+        <button class="btn btn-sm btn-outline-danger" data-action="delete-section" title="Eliminar"><i class="bi bi-trash"></i></button>
+      </div>
+    </div>
+    <div class="questions-builder">${(section.questions || []).map(question => renderQuestionBuilder(question)).join('')}</div>
+    <button class="btn btn-sm btn-outline-secondary mt-3" data-action="add-question"><i class="bi bi-plus-lg me-1"></i>Agregar pregunta</button>
+  </div>`;
+}
+
+function renderQuestionBuilder(question) {
+  const options = question.options || [];
+  return `<div class="question-builder-card" data-question-id="${U.escapeAttr(question.id)}">
+    <div class="question-builder-top">
+      <span class="drag-handle"><i class="bi bi-grip-vertical"></i></span>
+      <div class="flex-grow-1"><input class="form-control question-label fw-semibold" value="${U.escapeAttr(question.label || '')}" placeholder="Texto de la pregunta"></div>
+      <select class="form-select question-type">${Object.entries(QUESTION_TYPES).map(([value,label]) => `<option value="${value}" ${question.type === value ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <div class="question-actions">
+        <button class="btn btn-sm btn-light" data-action="question-up" title="Subir"><i class="bi bi-arrow-up"></i></button>
+        <button class="btn btn-sm btn-light" data-action="question-down" title="Bajar"><i class="bi bi-arrow-down"></i></button>
+        <button class="btn btn-sm btn-light" data-action="duplicate-question" title="Duplicar"><i class="bi bi-files"></i></button>
+        <button class="btn btn-sm btn-outline-danger" data-action="delete-question" title="Eliminar"><i class="bi bi-trash"></i></button>
+      </div>
+    </div>
+    <div class="question-builder-body">
+      <div class="row g-3">
+        <div class="col-md-4"><label class="form-label small">ID interno</label><input class="form-control question-id" value="${U.escapeAttr(question.id)}" readonly></div>
+        <div class="col-md-4"><label class="form-label small">Función del dato</label><select class="form-select question-role">${Object.entries(DATA_ROLES).map(([value,label]) => `<option value="${value}" ${question.dataRole === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+        <div class="col-md-4 d-flex align-items-end gap-3 pb-2">
+          <label class="form-check"><input class="form-check-input question-required" type="checkbox" ${question.required ? 'checked' : ''}><span class="form-check-label">Obligatoria</span></label>
+          <label class="form-check"><input class="form-check-input question-active" type="checkbox" ${question.active !== false ? 'checked' : ''}><span class="form-check-label">Activa</span></label>
+          <label class="form-check"><input class="form-check-input question-table" type="checkbox" ${question.showInTable ? 'checked' : ''}><span class="form-check-label">En tabla</span></label>
+        </div>
+        <div class="col-md-6"><label class="form-label small">Texto de ayuda</label><input class="form-control question-help" value="${U.escapeAttr(question.help || '')}"></div>
+        <div class="col-md-6 question-placeholder-wrap"><label class="form-label small">Placeholder</label><input class="form-control question-placeholder" value="${U.escapeAttr(question.placeholder || '')}"></div>
+      </div>
+
+      <div class="question-select-settings mt-3">
+        <div class="row g-3 align-items-end">
+          <div class="col-md-5 single-first-option"><label class="form-label small">Primera opción del desplegable</label><input class="form-control question-first-option" value="${U.escapeAttr(question.firstOption || 'Seleccionar…')}"></div>
+          <div class="col-md-3 multi-max"><label class="form-label small">Máximo de selecciones</label><input class="form-control question-max" type="number" min="0" value="${Number(question.maxSelections || 0)}"></div>
+          <div class="col-md-4 multi-other"><label class="form-check mb-2"><input class="form-check-input question-other" type="checkbox" ${question.allowOther ? 'checked' : ''}><span class="form-check-label">Permitir respuesta “Otro”</span></label></div>
+        </div>
+        <div class="options-builder mt-3">${options.map(option => renderOptionBuilder(option)).join('')}</div>
+        <button class="btn btn-sm btn-outline-secondary mt-2" data-action="add-option"><i class="bi bi-plus-lg me-1"></i>Agregar opción</button>
+      </div>
+
+      <div class="question-scale-settings mt-3">
+        <div class="row g-3">
+          <div class="col-md-2"><label class="form-label small">Mínimo</label><input class="form-control scale-min" type="number" value="${Number(question.scaleMin || 1)}"></div>
+          <div class="col-md-2"><label class="form-label small">Máximo</label><input class="form-control scale-max" type="number" value="${Number(question.scaleMax || 5)}"></div>
+          <div class="col-md-4"><label class="form-label small">Etiqueta mínima</label><input class="form-control scale-min-label" value="${U.escapeAttr(question.minLabel || '')}"></div>
+          <div class="col-md-4"><label class="form-label small">Etiqueta máxima</label><input class="form-control scale-max-label" value="${U.escapeAttr(question.maxLabel || '')}"></div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderOptionBuilder(option) {
+  return `<div class="option-builder-row" data-option-id="${U.escapeAttr(option.id)}">
+    <span class="option-grip"><i class="bi bi-grip-vertical"></i></span>
+    <input class="form-control option-label" value="${U.escapeAttr(option.label || '')}" placeholder="Opción">
+    <input class="form-control option-help" value="${U.escapeAttr(option.help || '')}" placeholder="Ayuda opcional">
+    <label class="form-check mb-0"><input class="form-check-input option-active" type="checkbox" ${option.active !== false ? 'checked' : ''}><span class="small">Activa</span></label>
+    <button class="btn btn-sm btn-light" data-action="option-up" title="Subir"><i class="bi bi-arrow-up"></i></button>
+    <button class="btn btn-sm btn-light" data-action="option-down" title="Bajar"><i class="bi bi-arrow-down"></i></button>
+    <button class="btn btn-sm btn-outline-danger" data-action="delete-option"><i class="bi bi-x-lg"></i></button>
+  </div>`;
+}
+
+function updateQuestionCardVisibility(card) {
+  const type = card.querySelector('.question-type').value;
+  const selectSettings = card.querySelector('.question-select-settings');
+  const scaleSettings = card.querySelector('.question-scale-settings');
+  const placeholder = card.querySelector('.question-placeholder-wrap');
+  const isSelect = ['single_select','multi_select'].includes(type);
+  selectSettings.classList.toggle('d-none', !isSelect);
+  scaleSettings.classList.toggle('d-none', type !== 'scale');
+  placeholder.classList.toggle('d-none', ['scale','consent','multi_select'].includes(type));
+  card.querySelector('.single-first-option').classList.toggle('d-none', type !== 'single_select');
+  card.querySelector('.multi-max').classList.toggle('d-none', type !== 'multi_select');
+  card.querySelector('.multi-other').classList.toggle('d-none', type !== 'multi_select');
+}
+
+function handleBuilderChange(event) {
+  const card = event.target.closest('.question-builder-card');
+  if (event.target.classList.contains('question-type') && card) updateQuestionCardVisibility(card);
+  markDirty();
+}
+
+function handleBuilderClick(event) {
+  const button = event.target.closest('[data-action]');
+  if (!button) return;
+  event.preventDefault();
+  const action = button.dataset.action;
+  const sectionCard = button.closest('.section-builder-card');
+  const questionCard = button.closest('.question-builder-card');
+  const optionRow = button.closest('.option-builder-row');
+  if (action === 'add-question') addQuestion(sectionCard);
+  if (action === 'delete-section') deleteSection(sectionCard);
+  if (action === 'section-up') moveElement(sectionCard, -1, '.section-builder-card');
+  if (action === 'section-down') moveElement(sectionCard, 1, '.section-builder-card');
+  if (action === 'delete-question') deleteQuestion(questionCard);
+  if (action === 'duplicate-question') duplicateQuestion(questionCard);
+  if (action === 'question-up') moveElement(questionCard, -1, '.question-builder-card');
+  if (action === 'question-down') moveElement(questionCard, 1, '.question-builder-card');
+  if (action === 'add-option') addOption(questionCard);
+  if (action === 'option-up') moveElement(optionRow, -1, '.option-builder-row');
+  if (action === 'option-down') moveElement(optionRow, 1, '.option-builder-row');
+  if (action === 'delete-option') optionRow?.remove();
+  markDirty();
+  renumberSections();
+}
+
+function addSection() {
+  const section = { id: U.uid('seccion'), title: 'Nueva sección', description: '', active: true, questions: [] };
+  document.getElementById('builderSections').insertAdjacentHTML('beforeend', renderSectionBuilder(section, document.querySelectorAll('.section-builder-card').length));
+  markDirty();
+  renumberSections();
+}
+
+function addQuestion(sectionCard) {
+  const question = { id: U.uid('pregunta'), type: 'short_text', label: 'Nueva pregunta', help: '', placeholder: '', required: false, active: true, showInTable: false, dataRole: '' };
+  const host = sectionCard.querySelector('.questions-builder');
+  host.insertAdjacentHTML('beforeend', renderQuestionBuilder(question));
+  updateQuestionCardVisibility(host.lastElementChild);
+}
+
+function deleteSection(sectionCard) {
+  const count = document.querySelectorAll('.section-builder-card').length;
+  if (count <= 1) { showToast('La subweb debe conservar al menos una sección.', 'warning'); return; }
+  if (!confirm('¿Eliminar esta sección y todas sus preguntas?')) return;
+  sectionCard.remove();
+}
+
+function deleteQuestion(questionCard) {
+  if (!confirm('¿Eliminar esta pregunta? Las respuestas históricas conservarán el dato guardado, pero dejará de mostrarse en el cuestionario.')) return;
+  questionCard.remove();
+}
+
+function duplicateQuestion(questionCard) {
+  const question = collectQuestionCard(questionCard);
+  question.id = U.uid('pregunta');
+  question.label = `${question.label} (copia)`;
+  questionCard.insertAdjacentHTML('afterend', renderQuestionBuilder(question));
+  updateQuestionCardVisibility(questionCard.nextElementSibling);
+}
+
+function addOption(questionCard) {
+  const row = { id: U.uid('opcion'), label: 'Nueva opción', help: '', active: true };
+  questionCard.querySelector('.options-builder').insertAdjacentHTML('beforeend', renderOptionBuilder(row));
+}
+
+function moveElement(element, direction, selector) {
+  if (!element) return;
+  const sibling = direction < 0 ? element.previousElementSibling : element.nextElementSibling;
+  if (!sibling || !sibling.matches(selector)) return;
+  if (direction < 0) sibling.before(element); else sibling.after(element);
+}
+
+function renumberSections() {
+  document.querySelectorAll('.section-builder-card').forEach((card, index) => card.querySelector('.section-number').textContent = index + 1);
+}
+
+function collectConfiguration() {
+  const config = U.clone(workingConfig || U.makeBlankConfig());
+  config.version = 2;
+  config.segment = {
+    slug: activeRecord.segment_slug,
+    name: valueOf('segmentName'),
+    shortName: valueOf('segmentShortName') || valueOf('segmentName'),
+    publicPath: `index.html?segmento=${activeRecord.segment_slug}`
+  };
+  config.page ||= {};
+  config.page.appName = valueOf('appNameInput') || window.APP_CONFIG?.appName || 'Radar de Mercado Turístico';
+  config.page.navAdminLabel = valueOf('navAdminLabelInput') || 'Panel admin';
+  config.page.documentTitle = `${valueOf('segmentName')} · Radar de Mercado Turístico`;
+  config.page.metaDescription = valueOf('segmentDescription');
+  config.page.eyebrow = valueOf('eyebrowInput');
+  config.page.heroTitle = valueOf('heroTitleInput');
+  config.page.heroLead = valueOf('heroLeadInput');
+  config.page.briefTitle = valueOf('briefTitleInput');
+  config.page.briefText = valueOf('briefTextInput');
+  config.page.briefFootnote = valueOf('briefFootnoteInput');
+  config.page.privacyText = valueOf('briefFootnoteInput');
+  config.page.badges = valueOf('badgesInput').split(',').map(item => item.trim()).filter(Boolean);
+  config.page.submitTitle = valueOf('submitTitleInput');
+  config.page.submitHelp = valueOf('submitHelpInput');
+  config.page.submitButton = valueOf('submitButtonInput');
+  config.page.successMessage = valueOf('successMessageInput');
+  config.page.footerLeft = valueOf('footerLeftInput');
+  config.page.footerRight = valueOf('footerRightInput');
+  config.theme = { accent: valueOf('accentInput') || '#2f4a60', background: valueOf('backgroundInput') || '#f5f7fa' };
+  config.sections = [...document.querySelectorAll('.section-builder-card')].map(collectSectionCard);
+  return config;
+}
+
+function collectSectionCard(card) {
+  return {
+    id: card.dataset.sectionId,
+    title: card.querySelector('.section-title').value.trim(),
+    description: card.querySelector('.section-description').value.trim(),
+    active: card.querySelector('.section-active').checked,
+    questions: [...card.querySelectorAll(':scope > .questions-builder > .question-builder-card')].map(collectQuestionCard)
+  };
+}
+
+function collectQuestionCard(card) {
+  const type = card.querySelector('.question-type').value;
+  const question = {
+    id: card.dataset.questionId,
+    type,
+    label: card.querySelector('.question-label').value.trim(),
+    help: card.querySelector('.question-help').value.trim(),
+    placeholder: card.querySelector('.question-placeholder').value.trim(),
+    required: card.querySelector('.question-required').checked,
+    active: card.querySelector('.question-active').checked,
+    showInTable: card.querySelector('.question-table').checked,
+    dataRole: card.querySelector('.question-role').value
+  };
+  if (['single_select','multi_select'].includes(type)) {
+    question.options = [...card.querySelectorAll('.option-builder-row')].map(row => ({
+      id: row.dataset.optionId,
+      label: row.querySelector('.option-label').value.trim(),
+      help: row.querySelector('.option-help').value.trim(),
+      active: row.querySelector('.option-active').checked
+    })).filter(option => option.label);
+  }
+  if (type === 'single_select') question.firstOption = card.querySelector('.question-first-option').value.trim() || 'Seleccionar…';
+  if (type === 'multi_select') {
+    question.maxSelections = Math.max(0, Number(card.querySelector('.question-max').value || 0));
+    question.allowOther = card.querySelector('.question-other').checked;
+    question.otherLabel = 'Otro';
+    question.otherPlaceholder = 'Especificá';
+  }
+  if (type === 'scale') {
+    question.scaleMin = Number(card.querySelector('.scale-min').value || 1);
+    question.scaleMax = Number(card.querySelector('.scale-max').value || 5);
+    question.minLabel = card.querySelector('.scale-min-label').value.trim();
+    question.maxLabel = card.querySelector('.scale-max-label').value.trim();
+  }
+  return question;
+}
+
+async function saveConfiguration() {
+  if (!activeRecord) return;
+  const config = collectConfiguration();
+  const name = valueOf('segmentName');
+  if (!name) { showToast('Ingresá el nombre del segmento.', 'warning'); return; }
+  const activeQuestions = U.allQuestions(config, true);
+  const published = document.getElementById('segmentPublished').checked;
+  if (published && !activeQuestions.length) { showToast('No podés publicar una subweb sin preguntas activas.', 'warning'); return; }
+  const duplicateRoles = findDuplicateRoles(config);
+  if (duplicateRoles.length) { showToast(`Hay funciones de dato repetidas: ${duplicateRoles.join(', ')}.`, 'warning'); return; }
+  setSaving(true);
+  const payload = {
+    name,
+    short_name: valueOf('segmentShortName') || name,
+    description: valueOf('segmentDescription'),
+    is_published: published,
+    content: config,
+    updated_at: new Date().toISOString()
+  };
+  const { data, error } = await supabaseClient.from('market_survey_configs').update(payload).eq('segment_slug', activeRecord.segment_slug).select().single();
+  setSaving(false);
+  if (error) { showToast(error.message, 'danger'); return; }
+  const index = segments.findIndex(item => item.segment_slug === activeRecord.segment_slug);
+  segments[index] = data;
+  activeRecord = data;
+  workingConfig = U.clone(config);
+  dirty = false;
+  populateSegmentSelector();
+  populateTemplateSelector();
+  document.getElementById('activeSegment').value = activeRecord.segment_slug;
+  hydrateSegmentHeader();
+  hydrateAnalysisQuestionSelect();
+  renderResponses();
+  setDirtyStatus();
+  showToast('Configuración guardada. La subweb ya usa estos cambios.', 'success');
+}
+
+function findDuplicateRoles(config) {
+  const roles = U.allQuestions(config).map(question => question.dataRole).filter(Boolean);
+  return [...new Set(roles.filter((role, index) => roles.indexOf(role) !== index))];
+}
+
+function setSaving(on) {
+  ['saveConfigBtn','saveConfigBtnBottom'].forEach(id => {
+    const button = document.getElementById(id);
+    button.disabled = on;
+    button.innerHTML = on ? '<span class="spinner-border spinner-border-sm me-1"></span>Guardando…' : '<i class="bi bi-save me-1"></i>Guardar configuración';
+  });
+}
+
+function markDirty() {
+  dirty = true;
+  setDirtyStatus();
+}
+
+function setDirtyStatus() {
+  const element = document.getElementById('unsavedStatus');
+  element.textContent = dirty ? 'Hay cambios sin guardar' : 'Configuración guardada';
+  element.className = `small ${dirty ? 'text-warning-emphasis fw-semibold' : 'text-secondary'}`;
+}
+
+function openNewSegmentModal(templateSlug = null) {
+  slugTouched = false;
+  document.getElementById('newSegmentForm').reset();
+  document.getElementById('newSegmentTemplate').value = templateSlug || 'blank';
+  if (templateSlug) {
+    const source = segments.find(item => item.segment_slug === templateSlug);
+    document.getElementById('newSegmentName').value = source ? `${source.name} (copia)` : '';
+    document.getElementById('newSegmentSlug').value = source ? U.slugify(`${source.segment_slug}-copia`) : '';
+  }
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('newSegmentModal')).show();
+}
+
+async function createSegment() {
+  const name = valueOf('newSegmentName');
+  const slug = U.slugify(valueOf('newSegmentSlug'));
+  const templateSlug = valueOf('newSegmentTemplate');
+  if (!name || !slug) { showToast('Completá nombre y slug.', 'warning'); return; }
+  if (segments.some(segment => segment.segment_slug === slug)) { showToast('Ese slug ya existe. Elegí otro.', 'warning'); return; }
+  let config;
+  if (templateSlug === 'blank') config = U.makeBlankConfig(name, slug);
+  else {
+    const source = segments.find(segment => segment.segment_slug === templateSlug);
+    config = source ? U.clone(normalizeConfig(source)) : U.makeBlankConfig(name, slug);
+    config.segment.slug = slug;
+    config.segment.name = name;
+    config.segment.shortName = name;
+    config.segment.publicPath = `index.html?segmento=${slug}`;
+    config.page.documentTitle = `${name} · Radar de Mercado Turístico`;
+    config.page.heroTitle = `Queremos entender los desafíos de ${name}`;
+    config.page.footerRight = name;
+  }
+  const button = document.getElementById('createSegmentBtn');
+  button.disabled = true;
+  button.textContent = 'Creando…';
+  const { data, error } = await supabaseClient.from('market_survey_configs').insert({
+    segment_slug: slug,
+    name,
+    short_name: name,
+    description: valueOf('newSegmentDescription'),
+    is_published: false,
+    content: config,
+    sort_order: segments.length
+  }).select().single();
+  button.disabled = false;
+  button.textContent = 'Crear subweb';
+  if (error) { showToast(error.message, 'danger'); return; }
+  bootstrap.Modal.getInstance(document.getElementById('newSegmentModal'))?.hide();
+  segments.push(data);
+  populateSegmentSelector();
+  populateTemplateSelector();
+  await activateSegment(slug, false);
+  document.querySelector('[data-bs-target="#builderPane"]').click();
+  showToast('Subweb creada como borrador. Configurala y publicala cuando esté lista.', 'success');
+}
+
+async function deleteActiveSegment() {
+  if (!activeRecord) return;
+  const related = responses.filter(response => response.segment_slug === activeRecord.segment_slug).length;
+  const phrase = `ELIMINAR ${activeRecord.segment_slug}`;
+  const input = prompt(`Esta acción elimina la subweb${related ? ` y sus ${related} respuestas` : ''}. Escribí exactamente:\n${phrase}`);
+  if (input !== phrase) { if (input !== null) showToast('La frase no coincide. No se eliminó nada.', 'warning'); return; }
+  const { error } = await supabaseClient.from('market_survey_configs').delete().eq('segment_slug', activeRecord.segment_slug);
+  if (error) { showToast(error.message, 'danger'); return; }
+  responses = responses.filter(response => response.segment_slug !== activeRecord.segment_slug);
+  activeRecord = null;
+  workingConfig = null;
+  dirty = false;
+  await loadSegments();
+  showToast('Subweb eliminada.', 'success');
+}
+
+async function loadResponses(showMessage = true) {
+  const { data, error } = await supabaseClient.from('market_survey_responses').select('*').order('created_at', { ascending: false });
+  if (error) { showToast(error.message, 'danger'); return; }
+  responses = data || [];
+  applyFilters();
+  if (showMessage) showToast('Respuestas actualizadas.', 'success');
+}
+
+function applyFilters() {
+  if (!activeRecord) return;
+  const search = U.normalize(valueOf('searchFilter'));
+  const from = valueOf('dateFrom') ? new Date(`${valueOf('dateFrom')}T00:00:00`) : null;
+  const to = valueOf('dateTo') ? new Date(`${valueOf('dateTo')}T23:59:59`) : null;
+  filteredResponses = responses.filter(response => {
+    if (response.segment_slug !== activeRecord.segment_slug) return false;
+    const date = new Date(response.created_at);
+    if (from && date < from) return false;
+    if (to && date > to) return false;
+    if (search) {
+      const haystack = U.normalize([response.respondent_name,response.respondent_email,response.respondent_phone,JSON.stringify(response.answers || {})].join(' '));
+      if (!haystack.includes(search)) return false;
+    }
+    return true;
+  });
+  renderMetrics();
+  renderResponses();
+  renderAnalysisChart();
+}
+
+function clearFilters() {
+  ['searchFilter','dateFrom','dateTo'].forEach(id => setValue(id, ''));
+  applyFilters();
+}
+
+function renderMetrics() {
+  const total = filteredResponses.length;
+  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 30);
+  const recent = filteredResponses.filter(response => new Date(response.created_at) >= cutoff).length;
+  const contacts = filteredResponses.filter(response => response.contact_ok).length;
+  setText('metricTotal', total);
+  setText('metric30', recent);
+  setText('metricContact', total ? `${Math.round(contacts / total * 100)}%` : '0%');
+  setText('metricLast', total ? shortDate(filteredResponses[0].created_at) : '—');
+}
+
+function hydrateAnalysisQuestionSelect() {
+  const select = document.getElementById('analysisQuestion');
+  const analyzable = U.allQuestions(workingConfig, true).filter(question => ['single_select','multi_select','scale','consent'].includes(question.type));
+  select.innerHTML = analyzable.length
+    ? analyzable.map(question => `<option value="${U.escapeAttr(question.id)}">${U.escapeHtml(question.label)}</option>`).join('')
+    : '<option value="">No hay preguntas cerradas</option>';
+  renderAnalysisChart();
+}
+
+function renderAnalysisChart() {
+  const questionId = valueOf('analysisQuestion');
+  const question = U.findQuestion(workingConfig, questionId);
+  const counts = new Map();
+  if (question) {
+    filteredResponses.forEach(response => {
+      const raw = response.answers?.[question.id];
+      const values = Array.isArray(raw) ? raw : raw === null || raw === undefined || raw === '' ? [] : [raw];
+      values.forEach(value => {
+        const label = U.answerLabel(question, value) || 'Sin respuesta';
+        counts.set(label, (counts.get(label) || 0) + 1);
+      });
+    });
+  }
+  const labels = [...counts.keys()];
+  const values = [...counts.values()];
+  document.getElementById('chartEmpty').classList.toggle('d-none', labels.length > 0);
+  document.getElementById('analysisChart').classList.toggle('d-none', labels.length === 0);
+  if (analysisChart) analysisChart.destroy();
+  if (!labels.length) return;
+  analysisChart = new Chart(document.getElementById('analysisChart'), {
+    type: 'bar',
+    data: { labels, datasets: [{ label: 'Respuestas', data: values }] },
+    options: { responsive: true, maintainAspectRatio: false, indexAxis: labels.length > 7 ? 'y' : 'x', plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } }, x: { ticks: { autoSkip: false, maxRotation: 35, minRotation: 0 } } } }
+  });
+}
+
+function renderResponses() {
+  if (!workingConfig) return;
+  const columns = U.allQuestions(workingConfig).filter(question => question.showInTable).slice(0, 5);
+  document.getElementById('responsesHead').innerHTML = `<tr><th>Fecha</th>${columns.map(question => `<th>${U.escapeHtml(question.label)}</th>`).join('')}<th class="text-end">Acciones</th></tr>`;
+  const body = document.getElementById('responsesBody');
+  body.innerHTML = filteredResponses.map(response => `<tr>
+    <td class="text-nowrap"><strong>${shortDate(response.created_at)}</strong><div class="small text-secondary">${shortTime(response.created_at)}</div></td>
+    ${columns.map(question => `<td>${formatAnswerCell(question, response.answers?.[question.id])}</td>`).join('')}
+    <td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-secondary" data-response-action="view" data-id="${response.id}"><i class="bi bi-eye"></i></button> <button class="btn btn-sm btn-outline-danger" data-response-action="delete" data-id="${response.id}"><i class="bi bi-trash"></i></button></td>
+  </tr>`).join('');
+  setText('responsesCount', `${filteredResponses.length} ${filteredResponses.length === 1 ? 'respuesta visible' : 'respuestas visibles'}`);
+  document.getElementById('responsesEmpty').classList.toggle('d-none', filteredResponses.length > 0);
+  body.closest('.table-responsive').classList.toggle('d-none', filteredResponses.length === 0);
+}
+
+function formatAnswerCell(question, value) {
+  const text = U.answerLabel(question, value);
+  if (!text) return '<span class="text-secondary">—</span>';
+  return `<span title="${U.escapeAttr(text)}">${U.escapeHtml(text.length > 90 ? `${text.slice(0, 87)}…` : text)}</span>`;
+}
+
+function handleResponseAction(event) {
+  const button = event.target.closest('[data-response-action]');
+  if (!button) return;
+  const response = responses.find(item => String(item.id) === String(button.dataset.id));
+  if (!response) return;
+  if (button.dataset.responseAction === 'view') showResponseDetail(response);
+  if (button.dataset.responseAction === 'delete') deleteResponse(response);
+}
+
+function showResponseDetail(response) {
+  setText('responseMeta', `${fullDate(response.created_at)} · ${activeRecord.name}`);
+  document.getElementById('responseDetail').innerHTML = (workingConfig.sections || []).map(section => {
+    const rows = (section.questions || []).map(question => {
+      const value = response.answers?.[question.id];
+      const other = response.answers?.[`${question.id}__other`];
+      const display = [U.answerLabel(question, value), other ? `Otro: ${other}` : ''].filter(Boolean).join(' · ') || '—';
+      return `<div class="response-detail-row"><dt>${U.escapeHtml(question.label)}</dt><dd>${U.escapeHtml(display)}</dd></div>`;
+    }).join('');
+    return `<section class="response-detail-section"><h3>${U.escapeHtml(section.title)}</h3>${rows}</section>`;
+  }).join('');
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('responseModal')).show();
+}
+
+async function deleteResponse(response) {
+  if (!confirm('¿Eliminar esta respuesta? Esta acción no se puede deshacer.')) return;
+  const { error } = await supabaseClient.from('market_survey_responses').delete().eq('id', response.id);
+  if (error) { showToast(error.message, 'danger'); return; }
+  responses = responses.filter(item => item.id !== response.id);
+  applyFilters();
+  showToast('Respuesta eliminada.', 'success');
+}
+
+function exportCsv() {
+  if (!filteredResponses.length) { showToast('No hay respuestas para exportar.', 'warning'); return; }
+  const questions = U.allQuestions(workingConfig);
+  const headers = ['Fecha','Segmento',...questions.map(question => question.label),...questions.filter(question => question.allowOther).map(question => `${question.label} · Otro`),'Nombre de contacto','Email','Teléfono','Acepta contacto'];
+  const rows = filteredResponses.map(response => [
+    response.created_at,
+    activeRecord.name,
+    ...questions.map(question => U.answerLabel(question, response.answers?.[question.id])),
+    ...questions.filter(question => question.allowOther).map(question => response.answers?.[`${question.id}__other`] || ''),
+    response.respondent_name || '', response.respondent_email || '', response.respondent_phone || '', response.contact_ok ? 'Sí' : 'No'
+  ]);
+  const csv = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\n');
+  downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), `respuestas_${activeRecord.segment_slug}_${dateSlug()}.csv`);
+}
+
+function exportPdf() {
+  if (!filteredResponses.length) { showToast('No hay respuestas para exportar.', 'warning'); return; }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFontSize(18); doc.text('Radar de Mercado Turístico', 14, 16);
+  doc.setFontSize(11); doc.text(`Segmento: ${activeRecord.name}`, 14, 23);
+  doc.text(`Respuestas visibles: ${filteredResponses.length} · Generado: ${new Date().toLocaleString('es-AR')}`, 14, 29);
+  const columns = U.allQuestions(workingConfig).filter(question => question.showInTable).slice(0, 4);
+  doc.autoTable({
+    startY: 35,
+    head: [['Fecha', ...columns.map(question => question.label)]],
+    body: filteredResponses.map(response => [shortDate(response.created_at), ...columns.map(question => U.answerLabel(question, response.answers?.[question.id]))]),
+    styles: { fontSize: 7, cellPadding: 1.5 },
+    theme: 'grid'
+  });
+  doc.save(`informe_${activeRecord.segment_slug}_${dateSlug()}.pdf`);
+}
+
+function getPublicLink() {
+  if (!activeRecord) return '';
+  const url = new URL('index.html', location.href);
+  url.searchParams.set('segmento', activeRecord.segment_slug);
+  return url.href;
+}
+async function copyPublicLink() {
+  if (!activeRecord) return;
+  await navigator.clipboard.writeText(getPublicLink());
+  showToast('Enlace copiado.', 'success');
+}
+function openPublicLink() {
+  if (!activeRecord) return;
+  const url = new URL(getPublicLink());
+  if (!activeRecord.is_published) url.searchParams.set('preview', '1');
+  window.open(url.href, '_blank', 'noopener');
+}
+
+function setValue(id, value) { const element = document.getElementById(id); if (element) element.value = value ?? ''; }
+function valueOf(id) { return String(document.getElementById(id)?.value || '').trim(); }
+function setText(id, value) { const element = document.getElementById(id); if (element) element.textContent = value ?? ''; }
+function shortDate(value) { return new Date(value).toLocaleDateString('es-AR'); }
+function shortTime(value) { return new Date(value).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); }
+function fullDate(value) { return new Date(value).toLocaleString('es-AR'); }
+function dateSlug() { return new Date().toISOString().slice(0, 10); }
+function csvCell(value) { return `"${String(value ?? '').replace(/"/g, '""')}"`; }
+function downloadBlob(blob, filename) { const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000); }
+function showToast(message, type = 'default') {
+  const toast = document.getElementById('adminToast');
+  document.getElementById('adminToastBody').textContent = message;
+  toast.classList.remove('bg-danger','bg-success','bg-warning','text-dark');
+  if (type === 'danger') toast.classList.add('bg-danger');
+  if (type === 'success') toast.classList.add('bg-success');
+  if (type === 'warning') toast.classList.add('bg-warning','text-dark');
+  bootstrap.Toast.getOrCreateInstance(toast, { delay: 5000 }).show();
+}
+
+document.addEventListener('DOMContentLoaded', init);
