@@ -764,20 +764,130 @@ function exportCsv() {
 
 function exportPdf() {
   if (!filteredResponses.length) { showToast('No hay respuestas para exportar.', 'warning'); return; }
+
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  doc.setFontSize(18); doc.text('Radar de Mercado Turístico', 14, 16);
-  doc.setFontSize(11); doc.text(`Segmento: ${activeRecord.name}`, 14, 23);
-  doc.text(`Respuestas visibles: ${filteredResponses.length} · Generado: ${new Date().toLocaleString('es-AR')}`, 14, 29);
-  const columns = U.allQuestions(workingConfig).filter(question => question.showInTable).slice(0, 4);
-  doc.autoTable({
-    startY: 35,
-    head: [['Fecha', ...columns.map(question => question.label)]],
-    body: filteredResponses.map(response => [shortDate(response.created_at), ...columns.map(question => U.answerLabel(question, response.answers?.[question.id]))]),
-    styles: { fontSize: 7, cellPadding: 1.5 },
-    theme: 'grid'
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const marginX = 14;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const contentWidth = pageWidth - (marginX * 2);
+  const generatedAt = new Date().toLocaleString('es-AR');
+  const sections = Array.isArray(workingConfig?.sections) ? workingConfig.sections : [];
+
+  doc.setTextColor(24, 33, 43);
+  doc.setFontSize(18);
+  doc.text('Radar de Mercado Turístico', marginX, 16);
+  doc.setFontSize(11);
+  doc.text(`Segmento: ${activeRecord.name}`, marginX, 23);
+  doc.text(`Respuestas exportadas: ${filteredResponses.length}`, marginX, 29);
+  doc.setFontSize(9);
+  doc.setTextColor(90, 100, 112);
+  doc.text(`Generado: ${generatedAt}`, marginX, 35);
+
+  filteredResponses.forEach((response, responseIndex) => {
+    if (responseIndex > 0) doc.addPage();
+
+    const headingY = responseIndex === 0 ? 46 : 18;
+    doc.setTextColor(24, 33, 43);
+    doc.setFontSize(13);
+    doc.text(`Respuesta ${responseIndex + 1} de ${filteredResponses.length}`, marginX, headingY);
+    doc.setFontSize(9);
+    doc.setTextColor(90, 100, 112);
+    doc.text(`Registrada: ${fullDate(response.created_at)}`, marginX, headingY + 6);
+
+    const body = [];
+    const sectionRowStyles = {
+      fillColor: [228, 241, 238],
+      textColor: [24, 70, 63],
+      fontStyle: 'bold',
+      fontSize: 9,
+      cellPadding: 2.2
+    };
+
+    body.push([{ content: 'Datos de la respuesta', colSpan: 2, styles: sectionRowStyles }]);
+    body.push(['Fecha y hora', fullDate(response.created_at)]);
+    body.push(['Nombre de contacto', response.respondent_name || '—']);
+    body.push(['Email', response.respondent_email || '—']);
+    body.push(['Teléfono', response.respondent_phone || '—']);
+    body.push(['Acepta contacto', response.contact_ok ? 'Sí' : 'No']);
+
+    sections.forEach(section => {
+      body.push([{ content: section.title || 'Sección', colSpan: 2, styles: sectionRowStyles }]);
+
+      (section.questions || []).forEach(question => {
+        const value = response.answers?.[question.id];
+        const other = response.answers?.[`${question.id}__other`];
+        const answer = [
+          U.answerLabel(question, value),
+          other ? `Otro: ${other}` : ''
+        ].filter(Boolean).join(' · ') || '—';
+
+        body.push([question.label || question.id, answer]);
+      });
+    });
+
+    if (!sections.length) {
+      U.allQuestions(workingConfig).forEach(question => {
+        const value = response.answers?.[question.id];
+        const other = response.answers?.[`${question.id}__other`];
+        const answer = [
+          U.answerLabel(question, value),
+          other ? `Otro: ${other}` : ''
+        ].filter(Boolean).join(' · ') || '—';
+        body.push([question.label || question.id, answer]);
+      });
+    }
+
+    doc.autoTable({
+      startY: headingY + 11,
+      head: [['Pregunta', 'Respuesta']],
+      body,
+      theme: 'grid',
+      margin: { top: 18, right: marginX, bottom: 16, left: marginX },
+      styles: {
+        fontSize: 8,
+        cellPadding: 2,
+        overflow: 'linebreak',
+        valign: 'top',
+        lineColor: [210, 216, 223],
+        lineWidth: 0.2,
+        textColor: [36, 45, 55]
+      },
+      headStyles: {
+        fillColor: [29, 184, 155],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 8.5
+      },
+      columnStyles: {
+        0: { cellWidth: 68, fontStyle: 'bold' },
+        1: { cellWidth: contentWidth - 68 }
+      },
+      rowPageBreak: 'avoid',
+      pageBreak: 'auto',
+      didDrawPage: data => {
+        if (data.pageNumber <= 1) return;
+        doc.setFontSize(8.5);
+        doc.setTextColor(90, 100, 112);
+        doc.text(
+          `Respuesta ${responseIndex + 1} de ${filteredResponses.length} · ${activeRecord.name}`,
+          marginX,
+          10
+        );
+      }
+    });
   });
-  doc.save(`informe_${activeRecord.segment_slug}_${dateSlug()}.pdf`);
+
+  const totalPages = doc.getNumberOfPages();
+  for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
+    doc.setPage(pageNumber);
+    doc.setFontSize(8);
+    doc.setTextColor(110, 118, 128);
+    doc.text(`Radar de Mercado Turístico · ${activeRecord.name}`, marginX, pageHeight - 7);
+    doc.text(`Página ${pageNumber} de ${totalPages}`, pageWidth - marginX, pageHeight - 7, { align: 'right' });
+  }
+
+  doc.save(`informe_completo_${activeRecord.segment_slug}_${dateSlug()}.pdf`);
 }
 
 function getPublicLink() {

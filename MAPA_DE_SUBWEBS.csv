@@ -1,0 +1,15 @@
+﻿orden,segment_slug,nombre,enlace,categorias_originales
+1,agencias-viajes,Agencias de viajes,index.html?segmento=agencias-viajes,AGENCIA DE VIAJES
+2,tour-operadores,Tour operadores y mayoristas,index.html?segmento=tour-operadores,TOUR OPERADOR
+3,receptivo-dmc,"Turismo receptivo, operadores receptivos y DMC",index.html?segmento=receptivo-dmc,AGENCIA RECEPTIVA | OPERADOR RECEPTIVO | DMC
+4,hoteleria,Hotelería y alojamientos turísticos,index.html?segmento=hoteleria,HOTELERÍA
+5,gastronomia-turistica,Gastronomía y experiencias gastronómicas,index.html?segmento=gastronomia-turistica,GASTRONOMÍA
+6,atracciones-experiencias,"Atracciones, actividades y experiencias turísticas",index.html?segmento=atracciones-experiencias,ATRACCIONES
+7,transporte-movilidad,Transporte y movilidad turística,index.html?segmento=transporte-movilidad,ALQUILER DE VEHÍCULOS | TRANSPORTE AÉREO | FLUVIAL | LACUSTRE | MARÍTIMO | TERRESTRE
+8,asistencia-finanzas,Asistencia al viajero y servicios financieros,index.html?segmento=asistencia-finanzas,ASISTENCIA AL VIAJERO | ENTIDAD FINANCIERA
+9,proveedores-tecnologia,"Tecnología, proveedores y otros servicios para turismo",index.html?segmento=proveedores-tecnologia,TECNOLOGÍA Y SISTEMAS | PROVEEDOR DEL SECTOR | OTROS SERVICIOS
+10,organismos-destinos,"Organismos públicos, promoción de destinos y Convention Bureau",index.html?segmento=organismos-destinos,CONVENTION BUREAU | ORGANISMOS OFICIALES DE TURISMO
+11,camaras-organizaciones,Cámaras y organizaciones del sector turístico,index.html?segmento=camaras-organizaciones,CÁMARAS Y ORGANIZACIONES
+12,educacion-turismo,Instituciones educativas y formación en turismo,index.html?segmento=educacion-turismo,INSTITUCIÓN EDUCATIVA
+13,medios-turismo,Medios de comunicación y contenidos de turismo,index.html?segmento=medios-turismo,MEDIOS DE COMUNICACIÓN
+14,profesionales-turismo,Profesionales del turismo: licenciados y guías,index.html?segmento=profesionales-turismo,LICENCIADOS/AS EN TURISMO | GUÍAS DE TURISMO | OTROS PROFESIONALES
