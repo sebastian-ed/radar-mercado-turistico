@@ -1,3 +1,10 @@
+/*
+ * Radar de Mercado Turístico
+ * Copyright © 2026 Sebastián E. Portillo. Todos los derechos reservados.
+ * Uso, copia, modificación o distribución del software requieren autorización expresa.
+ * Ver SOFTWARE-NOTICE.md.
+ */
+
 const U = window.SurveyUtils;
 let supabaseClient = null;
 let segmentRecord = null;

@@ -1,3 +1,10 @@
+/*
+ * Radar de Mercado Turístico
+ * Copyright © 2026 Sebastián E. Portillo. Todos los derechos reservados.
+ * Uso, copia, modificación o distribución del software requieren autorización expresa.
+ * Ver SOFTWARE-NOTICE.md.
+ */
+
 const U = window.SurveyUtils;
 let supabaseClient = null;
 let segments = [];
@@ -883,7 +890,7 @@ function exportPdf() {
     doc.setPage(pageNumber);
     doc.setFontSize(8);
     doc.setTextColor(110, 118, 128);
-    doc.text(`Radar de Mercado Turístico · ${activeRecord.name}`, marginX, pageHeight - 7);
+    doc.text(`Radar de Mercado Turístico · Respuestas y datos excluidos de CC`, marginX, pageHeight - 7);
     doc.text(`Página ${pageNumber} de ${totalPages}`, pageWidth - marginX, pageHeight - 7, { align: 'right' });
   }
 

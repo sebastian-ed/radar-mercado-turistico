@@ -1,3 +1,9 @@
+/*
+ * Radar de Mercado Turístico
+ * Copyright © 2026 Sebastián E. Portillo. Todos los derechos reservados sobre el código.
+ * Los textos, cuestionarios y metodología tienen el alcance indicado en LICENSE-CONTENT.md.
+ */
+
 (function () {
   const DEFAULT_SURVEY_TEMPLATE = {
   "version": 7,
