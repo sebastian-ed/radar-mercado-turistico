@@ -75,6 +75,7 @@ function bindStaticEvents() {
   document.getElementById('builderSections').addEventListener('input', markDirty);
   document.querySelectorAll('#builderPane input, #builderPane textarea, #builderPane select').forEach(element => element.addEventListener('input', markDirty));
   document.getElementById('refreshBtn').addEventListener('click', loadResponses);
+  document.getElementById('responseScope').addEventListener('change', handleResponseScopeChange);
   document.getElementById('analysisQuestion').addEventListener('change', renderAnalysisChart);
   ['searchFilter','dateFrom','dateTo'].forEach(id => document.getElementById(id).addEventListener('input', applyFilters));
   document.getElementById('clearFiltersBtn').addEventListener('click', clearFilters);
@@ -628,22 +629,68 @@ async function loadResponses(showMessage = true) {
   if (showMessage) showToast('Respuestas actualizadas.', 'success');
 }
 
+function handleResponseScopeChange() {
+  updateResponseScopeUi();
+  hydrateAnalysisQuestionSelect();
+  applyFilters();
+}
+
+function isGlobalScope() {
+  return valueOf('responseScope') === 'global';
+}
+
+function updateResponseScopeUi() {
+  const global = isGlobalScope();
+  setText('responseScopeHelp', global
+    ? 'Mostrando en una sola vista las respuestas de todos los segmentos. Cada registro conserva su segmento de origen.'
+    : `Mostrando únicamente las respuestas de ${activeRecord?.name || 'la subweb activa'}.`);
+  setText('metricTotalNote', global ? 'De todos los segmentos' : 'Del segmento activo');
+  setText('responsesTitle', global ? 'Respuestas globales' : 'Respuestas');
+  setText('pdfBtnLabel', global ? 'PDF global' : 'PDF');
+  setText('exportBtnLabel', global ? 'CSV global' : 'CSV');
+}
+
+function getSegmentRecord(slug) {
+  return segments.find(segment => segment.segment_slug === slug) || null;
+}
+
+function getResponseContext(response) {
+  const record = getSegmentRecord(response?.segment_slug);
+  const config = record ? normalizeConfig(record) : null;
+  return {
+    record,
+    config,
+    slug: response?.segment_slug || 'sin-segmento',
+    name: record?.name || response?.segment_slug || 'Segmento no disponible'
+  };
+}
+
 function applyFilters() {
   if (!activeRecord) return;
+  const global = isGlobalScope();
   const search = U.normalize(valueOf('searchFilter'));
   const from = valueOf('dateFrom') ? new Date(`${valueOf('dateFrom')}T00:00:00`) : null;
   const to = valueOf('dateTo') ? new Date(`${valueOf('dateTo')}T23:59:59`) : null;
   filteredResponses = responses.filter(response => {
-    if (response.segment_slug !== activeRecord.segment_slug) return false;
+    if (!global && response.segment_slug !== activeRecord.segment_slug) return false;
     const date = new Date(response.created_at);
     if (from && date < from) return false;
     if (to && date > to) return false;
     if (search) {
-      const haystack = U.normalize([response.respondent_name,response.respondent_email,response.respondent_phone,JSON.stringify(response.answers || {})].join(' '));
+      const context = getResponseContext(response);
+      const haystack = U.normalize([
+        context.name,
+        context.slug,
+        response.respondent_name,
+        response.respondent_email,
+        response.respondent_phone,
+        JSON.stringify(response.answers || {})
+      ].join(' '));
       if (!haystack.includes(search)) return false;
     }
     return true;
   });
+  updateResponseScopeUi();
   renderMetrics();
   renderResponses();
   renderAnalysisChart();
@@ -667,6 +714,19 @@ function renderMetrics() {
 
 function hydrateAnalysisQuestionSelect() {
   const select = document.getElementById('analysisQuestion');
+  const wrap = document.getElementById('analysisQuestionWrap');
+  updateResponseScopeUi();
+  if (isGlobalScope()) {
+    select.innerHTML = '<option value="">Respuestas por segmento</option>';
+    wrap.classList.add('d-none');
+    setText('analysisTitle', 'Respuestas por segmento');
+    setText('analysisHelp', 'Distribución de las respuestas visibles entre todas las subwebs.');
+    renderAnalysisChart();
+    return;
+  }
+  wrap.classList.remove('d-none');
+  setText('analysisTitle', 'Distribución de respuestas');
+  setText('analysisHelp', 'Seleccioná una pregunta cerrada para analizarla.');
   const analyzable = U.allQuestions(workingConfig, true).filter(question => ['single_select','multi_select','scale','consent'].includes(question.type));
   select.innerHTML = analyzable.length
     ? analyzable.map(question => `<option value="${U.escapeAttr(question.id)}">${U.escapeHtml(question.label)}</option>`).join('')
@@ -675,21 +735,31 @@ function hydrateAnalysisQuestionSelect() {
 }
 
 function renderAnalysisChart() {
-  const questionId = valueOf('analysisQuestion');
-  const question = U.findQuestion(workingConfig, questionId);
   const counts = new Map();
-  if (question) {
+  if (isGlobalScope()) {
     filteredResponses.forEach(response => {
-      const raw = response.answers?.[question.id];
-      const values = Array.isArray(raw) ? raw : raw === null || raw === undefined || raw === '' ? [] : [raw];
-      values.forEach(value => {
-        const label = U.answerLabel(question, value) || 'Sin respuesta';
-        counts.set(label, (counts.get(label) || 0) + 1);
-      });
+      const label = getResponseContext(response).name;
+      counts.set(label, (counts.get(label) || 0) + 1);
     });
+  } else {
+    const questionId = valueOf('analysisQuestion');
+    const question = U.findQuestion(workingConfig, questionId);
+    if (question) {
+      filteredResponses.forEach(response => {
+        const raw = response.answers?.[question.id];
+        const values = Array.isArray(raw) ? raw : raw === null || raw === undefined || raw === '' ? [] : [raw];
+        values.forEach(value => {
+          const label = U.answerLabel(question, value) || 'Sin respuesta';
+          counts.set(label, (counts.get(label) || 0) + 1);
+        });
+      });
+    }
   }
   const labels = [...counts.keys()];
   const values = [...counts.values()];
+  document.getElementById('chartEmpty').textContent = isGlobalScope()
+    ? 'No hay respuestas globales para mostrar.'
+    : 'No hay datos suficientes para esta pregunta.';
   document.getElementById('chartEmpty').classList.toggle('d-none', labels.length > 0);
   document.getElementById('analysisChart').classList.toggle('d-none', labels.length === 0);
   if (analysisChart) analysisChart.destroy();
@@ -697,23 +767,87 @@ function renderAnalysisChart() {
   analysisChart = new Chart(document.getElementById('analysisChart'), {
     type: 'bar',
     data: { labels, datasets: [{ label: 'Respuestas', data: values }] },
-    options: { responsive: true, maintainAspectRatio: false, indexAxis: labels.length > 7 ? 'y' : 'x', plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } }, x: { ticks: { autoSkip: false, maxRotation: 35, minRotation: 0 } } } }
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      indexAxis: labels.length > 7 ? 'y' : 'x',
+      plugins: { legend: { display: false } },
+      scales: labels.length > 7
+        ? { x: { beginAtZero: true, ticks: { precision: 0 } }, y: { ticks: { autoSkip: false } } }
+        : { y: { beginAtZero: true, ticks: { precision: 0 } }, x: { ticks: { autoSkip: false, maxRotation: 35, minRotation: 0 } } }
+    }
   });
 }
 
 function renderResponses() {
   if (!workingConfig) return;
+  if (isGlobalScope()) renderGlobalResponses();
+  else renderSegmentResponses();
+  document.getElementById('responsesEmpty').classList.toggle('d-none', filteredResponses.length > 0);
+  document.getElementById('responsesBody').closest('.table-responsive').classList.toggle('d-none', filteredResponses.length === 0);
+}
+
+function renderSegmentResponses() {
   const columns = U.allQuestions(workingConfig).filter(question => question.showInTable).slice(0, 5);
   document.getElementById('responsesHead').innerHTML = `<tr><th>Fecha</th>${columns.map(question => `<th>${U.escapeHtml(question.label)}</th>`).join('')}<th class="text-end">Acciones</th></tr>`;
-  const body = document.getElementById('responsesBody');
-  body.innerHTML = filteredResponses.map(response => `<tr>
+  document.getElementById('responsesBody').innerHTML = filteredResponses.map(response => `<tr>
     <td class="text-nowrap"><strong>${shortDate(response.created_at)}</strong><div class="small text-secondary">${shortTime(response.created_at)}</div></td>
     ${columns.map(question => `<td>${formatAnswerCell(question, response.answers?.[question.id])}</td>`).join('')}
     <td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-secondary" data-response-action="view" data-id="${response.id}"><i class="bi bi-eye"></i></button> <button class="btn btn-sm btn-outline-danger" data-response-action="delete" data-id="${response.id}"><i class="bi bi-trash"></i></button></td>
   </tr>`).join('');
-  setText('responsesCount', `${filteredResponses.length} ${filteredResponses.length === 1 ? 'respuesta visible' : 'respuestas visibles'}`);
-  document.getElementById('responsesEmpty').classList.toggle('d-none', filteredResponses.length > 0);
-  body.closest('.table-responsive').classList.toggle('d-none', filteredResponses.length === 0);
+  setText('responsesCount', `${filteredResponses.length} ${filteredResponses.length === 1 ? 'respuesta visible' : 'respuestas visibles'} · ${activeRecord.name}`);
+}
+
+function renderGlobalResponses() {
+  document.getElementById('responsesHead').innerHTML = '<tr><th>Fecha</th><th>Segmento</th><th>Identificación</th><th>Contacto</th><th>Resumen</th><th class="text-end">Acciones</th></tr>';
+  document.getElementById('responsesBody').innerHTML = filteredResponses.map(response => {
+    const context = getResponseContext(response);
+    const identity = getResponseIdentity(response, context.config);
+    const contact = [response.respondent_email, response.respondent_phone].filter(Boolean).join(' · ') || '—';
+    const summary = getResponseSummary(response, context.config);
+    return `<tr>
+      <td class="text-nowrap"><strong>${shortDate(response.created_at)}</strong><div class="small text-secondary">${shortTime(response.created_at)}</div></td>
+      <td><span class="badge text-bg-light border">${U.escapeHtml(context.name)}</span><div class="small text-secondary mt-1">${U.escapeHtml(context.slug)}</div></td>
+      <td><strong>${U.escapeHtml(identity)}</strong></td>
+      <td><span>${U.escapeHtml(contact)}</span><div class="small ${response.contact_ok ? 'text-success' : 'text-secondary'}">${response.contact_ok ? 'Acepta contacto' : 'Sin autorización de contacto'}</div></td>
+      <td>${U.escapeHtml(summary)}</td>
+      <td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-secondary" data-response-action="view" data-id="${response.id}"><i class="bi bi-eye"></i></button> <button class="btn btn-sm btn-outline-danger" data-response-action="delete" data-id="${response.id}"><i class="bi bi-trash"></i></button></td>
+    </tr>`;
+  }).join('');
+  const segmentCount = new Set(filteredResponses.map(response => response.segment_slug)).size;
+  setText('responsesCount', `${filteredResponses.length} ${filteredResponses.length === 1 ? 'respuesta visible' : 'respuestas visibles'} · ${segmentCount} ${segmentCount === 1 ? 'segmento' : 'segmentos'}`);
+}
+
+function getResponseIdentity(response, config) {
+  if (response.respondent_name) return response.respondent_name;
+  const questions = config ? U.allQuestions(config) : [];
+  const primary = questions.find(question => question.dataRole === 'primary_name');
+  if (primary) {
+    const answer = U.answerLabel(primary, response.answers?.[primary.id]);
+    if (answer) return answer;
+  }
+  return 'Sin identificación';
+}
+
+function getResponseSummary(response, config) {
+  if (!config) return truncateText(JSON.stringify(response.answers || {}), 150) || '—';
+  const questions = U.allQuestions(config);
+  const preferred = questions.filter(question => question.showInTable);
+  const source = preferred.length ? preferred : questions;
+  const parts = [];
+  source.forEach(question => {
+    if (parts.length >= 2) return;
+    const answer = U.answerLabel(question, response.answers?.[question.id]);
+    const other = response.answers?.[`${question.id}__other`];
+    const value = [answer, other ? `Otro: ${other}` : ''].filter(Boolean).join(' · ');
+    if (value) parts.push(`${question.label}: ${value}`);
+  });
+  return truncateText(parts.join(' | '), 180) || '—';
+}
+
+function truncateText(value, maxLength) {
+  const text = String(value || '');
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
 }
 
 function formatAnswerCell(question, value) {
@@ -732,16 +866,22 @@ function handleResponseAction(event) {
 }
 
 function showResponseDetail(response) {
-  setText('responseMeta', `${fullDate(response.created_at)} · ${activeRecord.name}`);
-  document.getElementById('responseDetail').innerHTML = (workingConfig.sections || []).map(section => {
-    const rows = (section.questions || []).map(question => {
-      const value = response.answers?.[question.id];
-      const other = response.answers?.[`${question.id}__other`];
-      const display = [U.answerLabel(question, value), other ? `Otro: ${other}` : ''].filter(Boolean).join(' · ') || '—';
-      return `<div class="response-detail-row"><dt>${U.escapeHtml(question.label)}</dt><dd>${U.escapeHtml(display)}</dd></div>`;
+  const context = getResponseContext(response);
+  setText('responseMeta', `${fullDate(response.created_at)} · ${context.name}`);
+  const config = context.config;
+  if (!config) {
+    document.getElementById('responseDetail').innerHTML = `<section class="response-detail-section"><h3>Datos almacenados</h3><pre class="small bg-light border rounded p-3 mb-0">${U.escapeHtml(JSON.stringify(response.answers || {}, null, 2))}</pre></section>`;
+  } else {
+    document.getElementById('responseDetail').innerHTML = (config.sections || []).map(section => {
+      const rows = (section.questions || []).map(question => {
+        const value = response.answers?.[question.id];
+        const other = response.answers?.[`${question.id}__other`];
+        const display = [U.answerLabel(question, value), other ? `Otro: ${other}` : ''].filter(Boolean).join(' · ') || '—';
+        return `<div class="response-detail-row"><dt>${U.escapeHtml(question.label)}</dt><dd>${U.escapeHtml(display)}</dd></div>`;
+      }).join('');
+      return `<section class="response-detail-section"><h3>${U.escapeHtml(section.title)}</h3>${rows}</section>`;
     }).join('');
-    return `<section class="response-detail-section"><h3>${U.escapeHtml(section.title)}</h3>${rows}</section>`;
-  }).join('');
+  }
   bootstrap.Modal.getOrCreateInstance(document.getElementById('responseModal')).show();
 }
 
@@ -756,6 +896,11 @@ async function deleteResponse(response) {
 
 function exportCsv() {
   if (!filteredResponses.length) { showToast('No hay respuestas para exportar.', 'warning'); return; }
+  if (isGlobalScope()) exportGlobalCsv();
+  else exportSegmentCsv();
+}
+
+function exportSegmentCsv() {
   const questions = U.allQuestions(workingConfig);
   const headers = ['Fecha','Segmento',...questions.map(question => question.label),...questions.filter(question => question.allowOther).map(question => `${question.label} · Otro`),'Nombre de contacto','Email','Teléfono','Acepta contacto'];
   const rows = filteredResponses.map(response => [
@@ -765,13 +910,66 @@ function exportCsv() {
     ...questions.filter(question => question.allowOther).map(question => response.answers?.[`${question.id}__other`] || ''),
     response.respondent_name || '', response.respondent_email || '', response.respondent_phone || '', response.contact_ok ? 'Sí' : 'No'
   ]);
+  saveCsv(headers, rows, `respuestas_${activeRecord.segment_slug}_${dateSlug()}.csv`);
+}
+
+function exportGlobalCsv() {
+  const questionColumns = [];
+  segments.forEach(record => {
+    const config = normalizeConfig(record);
+    U.allQuestions(config).forEach(question => {
+      questionColumns.push({
+        key: `${record.segment_slug}::${question.id}`,
+        slug: record.segment_slug,
+        question,
+        header: `${record.name} · ${question.label}`
+      });
+      if (question.allowOther) {
+        questionColumns.push({
+          key: `${record.segment_slug}::${question.id}__other`,
+          slug: record.segment_slug,
+          question,
+          other: true,
+          header: `${record.name} · ${question.label} · Otro`
+        });
+      }
+    });
+  });
+  const headers = [
+    'Fecha','Segmento','Slug del segmento','Nombre de contacto','Email','Teléfono','Acepta contacto',
+    ...questionColumns.map(column => column.header),
+    'Respuestas completas (JSON)'
+  ];
+  const rows = filteredResponses.map(response => {
+    const context = getResponseContext(response);
+    return [
+      response.created_at,
+      context.name,
+      context.slug,
+      response.respondent_name || '',
+      response.respondent_email || '',
+      response.respondent_phone || '',
+      response.contact_ok ? 'Sí' : 'No',
+      ...questionColumns.map(column => {
+        if (column.slug !== response.segment_slug) return '';
+        if (column.other) return response.answers?.[`${column.question.id}__other`] || '';
+        return U.answerLabel(column.question, response.answers?.[column.question.id]);
+      }),
+      JSON.stringify(response.answers || {})
+    ];
+  });
+  saveCsv(headers, rows, `respuestas_globales_${dateSlug()}.csv`);
+}
+
+function saveCsv(headers, rows, filename) {
   const csv = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\n');
-  downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), `respuestas_${activeRecord.segment_slug}_${dateSlug()}.csv`);
+  downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), filename);
 }
 
 function exportPdf() {
   if (!filteredResponses.length) { showToast('No hay respuestas para exportar.', 'warning'); return; }
 
+  const global = isGlobalScope();
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const marginX = 14;
@@ -779,13 +977,13 @@ function exportPdf() {
   const pageHeight = doc.internal.pageSize.getHeight();
   const contentWidth = pageWidth - (marginX * 2);
   const generatedAt = new Date().toLocaleString('es-AR');
-  const sections = Array.isArray(workingConfig?.sections) ? workingConfig.sections : [];
+  const scopeLabel = global ? 'Global · todos los segmentos' : activeRecord.name;
 
   doc.setTextColor(24, 33, 43);
   doc.setFontSize(18);
   doc.text('Radar de Mercado Turístico', marginX, 16);
   doc.setFontSize(11);
-  doc.text(`Segmento: ${activeRecord.name}`, marginX, 23);
+  doc.text(`Vista: ${scopeLabel}`, marginX, 23);
   doc.text(`Respuestas exportadas: ${filteredResponses.length}`, marginX, 29);
   doc.setFontSize(9);
   doc.setTextColor(90, 100, 112);
@@ -794,13 +992,17 @@ function exportPdf() {
   filteredResponses.forEach((response, responseIndex) => {
     if (responseIndex > 0) doc.addPage();
 
+    const context = getResponseContext(response);
+    const config = context.config;
+    const sections = Array.isArray(config?.sections) ? config.sections : [];
     const headingY = responseIndex === 0 ? 46 : 18;
     doc.setTextColor(24, 33, 43);
     doc.setFontSize(13);
     doc.text(`Respuesta ${responseIndex + 1} de ${filteredResponses.length}`, marginX, headingY);
     doc.setFontSize(9);
     doc.setTextColor(90, 100, 112);
-    doc.text(`Registrada: ${fullDate(response.created_at)}`, marginX, headingY + 6);
+    doc.text(`Segmento: ${context.name}`, marginX, headingY + 6);
+    doc.text(`Registrada: ${fullDate(response.created_at)}`, marginX, headingY + 11);
 
     const body = [];
     const sectionRowStyles = {
@@ -812,29 +1014,33 @@ function exportPdf() {
     };
 
     body.push([{ content: 'Datos de la respuesta', colSpan: 2, styles: sectionRowStyles }]);
+    body.push(['Segmento', context.name]);
     body.push(['Fecha y hora', fullDate(response.created_at)]);
     body.push(['Nombre de contacto', response.respondent_name || '—']);
     body.push(['Email', response.respondent_email || '—']);
     body.push(['Teléfono', response.respondent_phone || '—']);
     body.push(['Acepta contacto', response.contact_ok ? 'Sí' : 'No']);
 
+    const knownAnswerKeys = new Set();
     sections.forEach(section => {
       body.push([{ content: section.title || 'Sección', colSpan: 2, styles: sectionRowStyles }]);
-
       (section.questions || []).forEach(question => {
+        knownAnswerKeys.add(question.id);
+        knownAnswerKeys.add(`${question.id}__other`);
         const value = response.answers?.[question.id];
         const other = response.answers?.[`${question.id}__other`];
         const answer = [
           U.answerLabel(question, value),
           other ? `Otro: ${other}` : ''
         ].filter(Boolean).join(' · ') || '—';
-
         body.push([question.label || question.id, answer]);
       });
     });
 
-    if (!sections.length) {
-      U.allQuestions(workingConfig).forEach(question => {
+    if (!sections.length && config) {
+      U.allQuestions(config).forEach(question => {
+        knownAnswerKeys.add(question.id);
+        knownAnswerKeys.add(`${question.id}__other`);
         const value = response.answers?.[question.id];
         const other = response.answers?.[`${question.id}__other`];
         const answer = [
@@ -845,8 +1051,14 @@ function exportPdf() {
       });
     }
 
+    const extraAnswers = Object.entries(response.answers || {}).filter(([key]) => !knownAnswerKeys.has(key));
+    if (extraAnswers.length) {
+      body.push([{ content: config ? 'Otros datos almacenados' : 'Datos almacenados', colSpan: 2, styles: sectionRowStyles }]);
+      extraAnswers.forEach(([key, value]) => body.push([key, formatRawAnswer(value)]));
+    }
+
     doc.autoTable({
-      startY: headingY + 11,
+      startY: headingY + 16,
       head: [['Pregunta', 'Respuesta']],
       body,
       theme: 'grid',
@@ -877,7 +1089,7 @@ function exportPdf() {
         doc.setFontSize(8.5);
         doc.setTextColor(90, 100, 112);
         doc.text(
-          `Respuesta ${responseIndex + 1} de ${filteredResponses.length} · ${activeRecord.name}`,
+          `Respuesta ${responseIndex + 1} de ${filteredResponses.length} · ${context.name}`,
           marginX,
           10
         );
@@ -890,11 +1102,21 @@ function exportPdf() {
     doc.setPage(pageNumber);
     doc.setFontSize(8);
     doc.setTextColor(110, 118, 128);
-    doc.text(`Radar de Mercado Turístico · Respuestas y datos excluidos de CC`, marginX, pageHeight - 7);
+    doc.text('Radar de Mercado Turístico · Respuestas y datos excluidos de CC', marginX, pageHeight - 7);
     doc.text(`Página ${pageNumber} de ${totalPages}`, pageWidth - marginX, pageHeight - 7, { align: 'right' });
   }
 
-  doc.save(`informe_completo_${activeRecord.segment_slug}_${dateSlug()}.pdf`);
+  const filename = global
+    ? `informe_global_todos_los_segmentos_${dateSlug()}.pdf`
+    : `informe_completo_${activeRecord.segment_slug}_${dateSlug()}.pdf`;
+  doc.save(filename);
+}
+
+function formatRawAnswer(value) {
+  if (Array.isArray(value)) return value.join(' · ');
+  if (value && typeof value === 'object') return JSON.stringify(value);
+  if (value === null || value === undefined || value === '') return '—';
+  return String(value);
 }
 
 function getPublicLink() {

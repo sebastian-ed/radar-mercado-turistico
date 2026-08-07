@@ -77,8 +77,23 @@
 
         <div class="tab-content">
           <div id="analyticsPane" class="tab-pane fade show active">
+            <div class="admin-tools-card mb-4">
+              <div class="row g-3 align-items-end">
+                <div class="col-lg-5">
+                  <label class="form-label fw-semibold" for="responseScope">Vista de respuestas</label>
+                  <select id="responseScope" class="form-select">
+                    <option value="segment">Segmento activo</option>
+                    <option value="global">Global · todos los segmentos</option>
+                  </select>
+                </div>
+                <div class="col-lg-7">
+                  <p id="responseScopeHelp" class="small text-secondary mb-2">Mostrando únicamente las respuestas del segmento activo.</p>
+                </div>
+              </div>
+            </div>
+
             <div class="row g-3 mb-4">
-              <div class="col-md-3"><div class="metric-card"><div class="metric-label">Respuestas totales</div><div id="metricTotal" class="metric-value">0</div><div class="metric-note">Del segmento activo</div></div></div>
+              <div class="col-md-3"><div class="metric-card"><div class="metric-label">Respuestas totales</div><div id="metricTotal" class="metric-value">0</div><div id="metricTotalNote" class="metric-note">Del segmento activo</div></div></div>
               <div class="col-md-3"><div class="metric-card"><div class="metric-label">Últimos 30 días</div><div id="metric30" class="metric-value">0</div><div class="metric-note">Actividad reciente</div></div></div>
               <div class="col-md-3"><div class="metric-card"><div class="metric-label">Aceptan contacto</div><div id="metricContact" class="metric-value">0%</div><div class="metric-note">Sobre respuestas visibles</div></div></div>
               <div class="col-md-3"><div class="metric-card"><div class="metric-label">Última respuesta</div><div id="metricLast" class="metric-value metric-date">—</div><div class="metric-note">Fecha más reciente</div></div></div>
@@ -88,9 +103,9 @@
               <div class="col-xl-5">
                 <div class="chart-card h-100">
                   <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
-                    <div><h2 class="h5 mb-1">Distribución de respuestas</h2><p class="small text-secondary mb-0">Seleccioná una pregunta cerrada para analizarla.</p></div>
+                    <div><h2 id="analysisTitle" class="h5 mb-1">Distribución de respuestas</h2><p id="analysisHelp" class="small text-secondary mb-0">Seleccioná una pregunta cerrada para analizarla.</p></div>
                   </div>
-                  <select id="analysisQuestion" class="form-select mb-3"></select>
+                  <div id="analysisQuestionWrap"><select id="analysisQuestion" class="form-select mb-3"></select></div>
                   <div id="chartEmpty" class="empty-inline">No hay datos suficientes para esta pregunta.</div>
                   <canvas id="analysisChart" class="d-none"></canvas>
                 </div>
@@ -99,7 +114,7 @@
                 <div class="filter-card h-100">
                   <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
                     <div><h2 class="h5 mb-1">Filtros y exportación</h2><p class="small text-secondary mb-0">Los filtros afectan la tabla, las métricas, el gráfico y los archivos exportados.</p></div>
-                    <div class="d-flex gap-2"><button id="pdfBtn" class="btn btn-sm btn-outline-secondary"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</button><button id="exportBtn" class="btn btn-sm btn-dark"><i class="bi bi-download me-1"></i>CSV</button></div>
+                    <div class="d-flex gap-2"><button id="pdfBtn" class="btn btn-sm btn-outline-secondary"><i class="bi bi-file-earmark-pdf me-1"></i><span id="pdfBtnLabel">PDF</span></button><button id="exportBtn" class="btn btn-sm btn-dark"><i class="bi bi-download me-1"></i><span id="exportBtnLabel">CSV</span></button></div>
                   </div>
                   <div class="row g-3">
                     <div class="col-md-6"><label class="form-label small">Buscar</label><input id="searchFilter" class="form-control" placeholder="Nombre, email o contenido de respuestas"></div>
@@ -113,7 +128,7 @@
 
             <div class="table-card">
               <div class="d-flex justify-content-between align-items-center gap-3 p-3 border-bottom">
-                <div><h2 class="h5 mb-1">Respuestas</h2><p id="responsesCount" class="small text-secondary mb-0">0 respuestas visibles</p></div>
+                <div><h2 id="responsesTitle" class="h5 mb-1">Respuestas</h2><p id="responsesCount" class="small text-secondary mb-0">0 respuestas visibles</p></div>
                 <button id="refreshBtn" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-clockwise me-1"></i>Actualizar</button>
               </div>
               <div class="table-responsive"><table class="table align-middle mb-0"><thead id="responsesHead"></thead><tbody id="responsesBody"></tbody></table></div>
