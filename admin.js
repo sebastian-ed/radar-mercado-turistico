@@ -80,7 +80,15 @@ function bindStaticEvents() {
   ['searchFilter','dateFrom','dateTo'].forEach(id => document.getElementById(id).addEventListener('input', applyFilters));
   document.getElementById('clearFiltersBtn').addEventListener('click', clearFilters);
   document.getElementById('exportBtn').addEventListener('click', exportCsv);
-  document.getElementById('pdfBtn').addEventListener('click', exportPdf);
+  document.getElementById('pdfBtn').addEventListener('click', openPdfExportModal);
+  document.getElementById('pdfFieldSearch').addEventListener('input', filterPdfExportFields);
+  document.getElementById('pdfExportFields').addEventListener('change', handlePdfExportSelectionChange);
+  document.getElementById('pdfHideContactBtn').addEventListener('click', applyPdfContactPreset);
+  document.getElementById('pdfHideEconomicBtn').addEventListener('click', applyPdfEconomicPreset);
+  document.getElementById('pdfShowAllBtn').addEventListener('click', () => setAllPdfExportToggles(false));
+  document.getElementById('pdfHideAllBtn').addEventListener('click', () => setAllPdfExportToggles(true));
+  document.getElementById('pdfDownloadFullBtn').addEventListener('click', () => { hidePdfExportModal(); generatePdf(createEmptyPdfExclusions()); });
+  document.getElementById('pdfDownloadCustomBtn').addEventListener('click', () => { const exclusions = readPdfExclusions(); hidePdfExportModal(); generatePdf(exclusions); });
   document.getElementById('responsesBody').addEventListener('click', handleResponseAction);
   window.addEventListener('beforeunload', event => {
     if (!dirty) return;
@@ -966,7 +974,246 @@ function saveCsv(headers, rows, filename) {
   downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), filename);
 }
 
-function exportPdf() {
+function createEmptyPdfExclusions() {
+  return {
+    responseFields: new Set(),
+    sections: new Set(),
+    questions: new Set(),
+    hideExtraAnswers: false
+  };
+}
+
+function pdfSectionKey(slug, sectionId) {
+  return `${slug}::section::${sectionId}`;
+}
+
+function pdfQuestionKey(slug, questionId) {
+  return `${slug}::question::${questionId}`;
+}
+
+function openPdfExportModal() {
+  if (!filteredResponses.length) { showToast('No hay respuestas para exportar.', 'warning'); return; }
+  renderPdfExportSelector();
+  setValue('pdfFieldSearch', '');
+  filterPdfExportFields();
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('pdfExportModal')).show();
+}
+
+function hidePdfExportModal() {
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('pdfExportModal')).hide();
+}
+
+function renderPdfExportSelector() {
+  const container = document.getElementById('pdfExportFields');
+  const global = isGlobalScope();
+  const representedSlugs = new Set(filteredResponses.map(response => response.segment_slug));
+  const relevantRecords = global
+    ? segments.filter(record => representedSlugs.has(record.segment_slug))
+    : activeRecord ? [activeRecord] : [];
+
+  const generalFields = [
+    ['segment', 'Segmento', 'Subweb o segmento de origen de la respuesta.'],
+    ['created_at', 'Fecha y hora', 'Momento en que se registró la respuesta.'],
+    ['respondent_name', 'Nombre de contacto', 'Nombre guardado como contacto principal.'],
+    ['respondent_email', 'Email', 'Correo electrónico guardado para contacto.'],
+    ['respondent_phone', 'Teléfono', 'Teléfono o celular guardado para contacto.'],
+    ['contact_ok', 'Acepta contacto', 'Consentimiento de contacto registrado.'],
+    ['extra_answers', 'Otros datos almacenados', 'Campos históricos o no incluidos en la configuración actual.']
+  ];
+
+  let html = `
+    <div class="pdf-export-group pdf-export-search-block" data-search-text="datos de la respuesta contacto nombre email telefono teléfono fecha segmento otros datos almacenados">
+      <div class="pdf-export-group-header">
+        <h4 class="h6 mb-1">Datos generales de cada respuesta</h4>
+        <p class="small text-secondary mb-0">Marcá únicamente los campos que no querés incluir.</p>
+      </div>
+      ${generalFields.map(([field, label, help]) => `
+        <div class="pdf-export-field pdf-export-search-item" data-search-text="${U.escapeAttr(U.normalize(`${label} ${help}`))}">
+          <input class="form-check-input pdf-field-toggle" type="checkbox" id="pdfField_${U.escapeAttr(field)}" data-field="${U.escapeAttr(field)}">
+          <label for="pdfField_${U.escapeAttr(field)}"><strong>${U.escapeHtml(label)}</strong><small>${U.escapeHtml(help)}</small></label>
+        </div>`).join('')}
+    </div>`;
+
+  relevantRecords.forEach((record, recordIndex) => {
+    const config = normalizeConfig(record);
+    const sections = Array.isArray(config?.sections) ? config.sections : [];
+    const segmentName = record.name || record.segment_slug;
+
+    html += `<div class="pdf-export-segment-title mt-3">${U.escapeHtml(global ? segmentName : 'Preguntas del cuestionario')}</div>`;
+
+    if (sections.length) {
+      sections.forEach((section, sectionIndex) => {
+        const questions = Array.isArray(section.questions) ? section.questions : [];
+        const sectionId = section.id || `section_${sectionIndex + 1}`;
+        const blockSearchText = U.normalize([segmentName, section.title, section.description, ...questions.map(q => `${q.label || q.id} ${q.help || ''}`)].join(' '));
+        const checkboxId = `pdfSection_${recordIndex}_${sectionIndex}`;
+        html += `
+          <div class="pdf-export-group pdf-export-search-block" data-search-text="${U.escapeAttr(blockSearchText)}" data-pdf-segment="${U.escapeAttr(record.segment_slug)}" data-pdf-section="${U.escapeAttr(sectionId)}">
+            <div class="pdf-export-section-head pdf-export-search-item" data-search-text="${U.escapeAttr(U.normalize(`${segmentName} ${section.title || 'Sección'} ${section.description || ''}`))}">
+              <input class="form-check-input pdf-section-toggle" type="checkbox" id="${checkboxId}" data-segment="${U.escapeAttr(record.segment_slug)}" data-section="${U.escapeAttr(sectionId)}">
+              <label for="${checkboxId}">
+                <span>${U.escapeHtml(section.title || 'Sección')}</span>
+                ${section.description ? `<small class="d-block text-secondary fw-normal mt-1">${U.escapeHtml(section.description)}</small>` : ''}
+              </label>
+            </div>
+            ${questions.map((question, questionIndex) => {
+              const questionId = question.id || `question_${questionIndex + 1}`;
+              const qCheckboxId = `pdfQuestion_${recordIndex}_${sectionIndex}_${questionIndex}`;
+              const searchText = U.normalize(`${segmentName} ${section.title || ''} ${question.label || questionId} ${question.help || ''}`);
+              return `<div class="pdf-export-question pdf-export-search-item" data-search-text="${U.escapeAttr(searchText)}">
+                <input class="form-check-input pdf-question-toggle" type="checkbox" id="${qCheckboxId}" data-segment="${U.escapeAttr(record.segment_slug)}" data-section="${U.escapeAttr(sectionId)}" data-question="${U.escapeAttr(questionId)}" data-role="${U.escapeAttr(question.dataRole || '')}" data-type="${U.escapeAttr(question.type || '')}">
+                <label for="${qCheckboxId}">${U.escapeHtml(question.label || questionId)}${question.help ? `<small>${U.escapeHtml(question.help)}</small>` : ''}</label>
+              </div>`;
+            }).join('')}
+          </div>`;
+      });
+    } else {
+      const questions = U.allQuestions(config);
+      const blockSearchText = U.normalize([segmentName, ...questions.map(q => `${q.label || q.id} ${q.help || ''}`)].join(' '));
+      html += `
+        <div class="pdf-export-group pdf-export-search-block" data-search-text="${U.escapeAttr(blockSearchText)}">
+          <div class="pdf-export-group-header"><h4 class="h6 mb-0">Preguntas</h4></div>
+          ${questions.map((question, questionIndex) => {
+            const questionId = question.id || `question_${questionIndex + 1}`;
+            const qCheckboxId = `pdfQuestion_${recordIndex}_fallback_${questionIndex}`;
+            return `<div class="pdf-export-question pdf-export-search-item" data-search-text="${U.escapeAttr(U.normalize(`${segmentName} ${question.label || questionId} ${question.help || ''}`))}">
+              <input class="form-check-input pdf-question-toggle" type="checkbox" id="${qCheckboxId}" data-segment="${U.escapeAttr(record.segment_slug)}" data-question="${U.escapeAttr(questionId)}" data-role="${U.escapeAttr(question.dataRole || '')}" data-type="${U.escapeAttr(question.type || '')}">
+              <label for="${qCheckboxId}">${U.escapeHtml(question.label || questionId)}${question.help ? `<small>${U.escapeHtml(question.help)}</small>` : ''}</label>
+            </div>`;
+          }).join('')}
+        </div>`;
+    }
+  });
+
+  container.innerHTML = html;
+  updatePdfSelectionSummary();
+}
+
+function handlePdfExportSelectionChange(event) {
+  const target = event.target;
+  if (target.classList.contains('pdf-section-toggle')) {
+    const block = target.closest('.pdf-export-group');
+    block?.querySelectorAll('.pdf-question-toggle').forEach(questionToggle => {
+      questionToggle.checked = target.checked;
+    });
+  }
+  if (target.classList.contains('pdf-question-toggle')) updatePdfSectionToggleState(target.closest('.pdf-export-group'));
+  updatePdfSelectionSummary();
+}
+
+function updatePdfSectionToggleState(block) {
+  if (!block) return;
+  const sectionToggle = block.querySelector('.pdf-section-toggle');
+  if (!sectionToggle) return;
+  const questions = [...block.querySelectorAll('.pdf-question-toggle')];
+  if (!questions.length) return;
+  const checked = questions.filter(input => input.checked).length;
+  sectionToggle.checked = checked === questions.length;
+  sectionToggle.indeterminate = checked > 0 && checked < questions.length;
+}
+
+function refreshAllPdfSectionToggleStates() {
+  document.querySelectorAll('#pdfExportFields .pdf-export-group').forEach(updatePdfSectionToggleState);
+}
+
+function setAllPdfExportToggles(checked) {
+  document.querySelectorAll('#pdfExportFields input[type="checkbox"]').forEach(input => {
+    input.checked = checked;
+    input.indeterminate = false;
+  });
+  updatePdfSelectionSummary();
+}
+
+function applyPdfContactPreset() {
+  const contactFields = new Set(['respondent_name', 'respondent_email', 'respondent_phone', 'contact_ok']);
+  document.querySelectorAll('#pdfExportFields .pdf-field-toggle').forEach(input => {
+    if (contactFields.has(input.dataset.field)) input.checked = true;
+  });
+  const contactPattern = /(contact|contacto|correo|e-?mail|tel[eé]fono|celular|whatsapp)/i;
+  document.querySelectorAll('#pdfExportFields .pdf-question-toggle').forEach(input => {
+    const row = input.closest('.pdf-export-question');
+    const role = String(input.dataset.role || '');
+    const type = String(input.dataset.type || '');
+    const text = row?.dataset.searchText || '';
+    if (role.startsWith('contact_') || ['email', 'phone'].includes(type) || contactPattern.test(text)) input.checked = true;
+  });
+  refreshAllPdfSectionToggleStates();
+  updatePdfSelectionSummary();
+  showToast('Se marcaron los datos de contacto para omitirlos del PDF.', 'success');
+}
+
+function applyPdfEconomicPreset() {
+  const economicPattern = /(presupuest|inversi[oó]n|precio dispuesto|rango de precio|cu[aá]nto pagar|valor mensual|costo mensual|coste mensual|facturaci[oó]n|ingresos|rentabilidad|margen|ticket promedio|capacidad de pago|viabilidad econ[oó]mica)/i;
+  document.querySelectorAll('#pdfExportFields .pdf-export-group').forEach(block => {
+    const sectionToggle = block.querySelector('.pdf-section-toggle');
+    const sectionHead = block.querySelector('.pdf-export-section-head');
+    if (sectionToggle && economicPattern.test(sectionHead?.dataset.searchText || '')) {
+      sectionToggle.checked = true;
+      sectionToggle.indeterminate = false;
+      block.querySelectorAll('.pdf-question-toggle').forEach(input => { input.checked = true; });
+      return;
+    }
+    block.querySelectorAll('.pdf-question-toggle').forEach(input => {
+      const row = input.closest('.pdf-export-question');
+      if (economicPattern.test(row?.dataset.searchText || '')) input.checked = true;
+    });
+  });
+  refreshAllPdfSectionToggleStates();
+  updatePdfSelectionSummary();
+  showToast('Se marcaron preguntas de presupuesto y datos económicos para omitirlas.', 'success');
+}
+
+function filterPdfExportFields() {
+  const query = U.normalize(valueOf('pdfFieldSearch'));
+  let visibleBlocks = 0;
+  document.querySelectorAll('#pdfExportFields .pdf-export-search-block').forEach(block => {
+    const blockText = block.dataset.searchText || '';
+    const blockMatches = !query || blockText.includes(query);
+    block.classList.toggle('pdf-export-hidden-by-search', !blockMatches);
+    if (blockMatches) visibleBlocks += 1;
+
+    if (query && blockMatches) {
+      const sectionItem = block.querySelector('.pdf-export-section-head');
+      const sectionMatches = sectionItem && (sectionItem.dataset.searchText || '').includes(query);
+      block.querySelectorAll('.pdf-export-question, .pdf-export-field').forEach(item => {
+        const matches = sectionMatches || (item.dataset.searchText || '').includes(query);
+        item.classList.toggle('pdf-export-hidden-by-search', !matches);
+      });
+    } else {
+      block.querySelectorAll('.pdf-export-question, .pdf-export-field').forEach(item => item.classList.remove('pdf-export-hidden-by-search'));
+    }
+  });
+  document.getElementById('pdfExportNoMatches').classList.toggle('d-none', visibleBlocks > 0);
+}
+
+function updatePdfSelectionSummary() {
+  const selectedFields = [...document.querySelectorAll('#pdfExportFields .pdf-field-toggle:checked')].length;
+  const selectedSections = [...document.querySelectorAll('#pdfExportFields .pdf-section-toggle:checked')].length;
+  const selectedQuestions = [...document.querySelectorAll('#pdfExportFields .pdf-question-toggle:checked')]
+    .filter(input => !input.closest('.pdf-export-group')?.querySelector('.pdf-section-toggle:checked')).length;
+  const parts = [];
+  if (selectedFields) parts.push(`${selectedFields} campo${selectedFields === 1 ? '' : 's'}`);
+  if (selectedSections) parts.push(`${selectedSections} sección${selectedSections === 1 ? '' : 'es'}`);
+  if (selectedQuestions) parts.push(`${selectedQuestions} pregunta${selectedQuestions === 1 ? '' : 's'}`);
+  setText('pdfSelectionSummary', parts.length ? `Se ocultarán: ${parts.join(', ')}.` : 'No se ocultará información.');
+}
+
+function readPdfExclusions() {
+  const exclusions = createEmptyPdfExclusions();
+  document.querySelectorAll('#pdfExportFields .pdf-field-toggle:checked').forEach(input => {
+    if (input.dataset.field === 'extra_answers') exclusions.hideExtraAnswers = true;
+    else exclusions.responseFields.add(input.dataset.field);
+  });
+  document.querySelectorAll('#pdfExportFields .pdf-section-toggle:checked').forEach(input => {
+    exclusions.sections.add(pdfSectionKey(input.dataset.segment, input.dataset.section));
+  });
+  document.querySelectorAll('#pdfExportFields .pdf-question-toggle:checked').forEach(input => {
+    exclusions.questions.add(pdfQuestionKey(input.dataset.segment, input.dataset.question));
+  });
+  return exclusions;
+}
+
+function generatePdf(exclusions = createEmptyPdfExclusions()) {
   if (!filteredResponses.length) { showToast('No hay respuestas para exportar.', 'warning'); return; }
 
   const global = isGlobalScope();
@@ -1001,8 +1248,16 @@ function exportPdf() {
     doc.text(`Respuesta ${responseIndex + 1} de ${filteredResponses.length}`, marginX, headingY);
     doc.setFontSize(9);
     doc.setTextColor(90, 100, 112);
-    doc.text(`Segmento: ${context.name}`, marginX, headingY + 6);
-    doc.text(`Registrada: ${fullDate(response.created_at)}`, marginX, headingY + 11);
+
+    let metaY = headingY + 6;
+    if (!exclusions.responseFields.has('segment')) {
+      doc.text(`Segmento: ${context.name}`, marginX, metaY);
+      metaY += 5;
+    }
+    if (!exclusions.responseFields.has('created_at')) {
+      doc.text(`Registrada: ${fullDate(response.created_at)}`, marginX, metaY);
+      metaY += 5;
+    }
 
     const body = [];
     const sectionRowStyles = {
@@ -1013,52 +1268,72 @@ function exportPdf() {
       cellPadding: 2.2
     };
 
-    body.push([{ content: 'Datos de la respuesta', colSpan: 2, styles: sectionRowStyles }]);
-    body.push(['Segmento', context.name]);
-    body.push(['Fecha y hora', fullDate(response.created_at)]);
-    body.push(['Nombre de contacto', response.respondent_name || '—']);
-    body.push(['Email', response.respondent_email || '—']);
-    body.push(['Teléfono', response.respondent_phone || '—']);
-    body.push(['Acepta contacto', response.contact_ok ? 'Sí' : 'No']);
+    const generalRows = [];
+    if (!exclusions.responseFields.has('segment')) generalRows.push(['Segmento', context.name]);
+    if (!exclusions.responseFields.has('created_at')) generalRows.push(['Fecha y hora', fullDate(response.created_at)]);
+    if (!exclusions.responseFields.has('respondent_name')) generalRows.push(['Nombre de contacto', response.respondent_name || '—']);
+    if (!exclusions.responseFields.has('respondent_email')) generalRows.push(['Email', response.respondent_email || '—']);
+    if (!exclusions.responseFields.has('respondent_phone')) generalRows.push(['Teléfono', response.respondent_phone || '—']);
+    if (!exclusions.responseFields.has('contact_ok')) generalRows.push(['Acepta contacto', response.contact_ok ? 'Sí' : 'No']);
+    if (generalRows.length) {
+      body.push([{ content: 'Datos de la respuesta', colSpan: 2, styles: sectionRowStyles }]);
+      body.push(...generalRows);
+    }
 
     const knownAnswerKeys = new Set();
-    sections.forEach(section => {
+    sections.forEach((section, sectionIndex) => {
+      const sectionId = section.id || `section_${sectionIndex + 1}`;
+      const questions = Array.isArray(section.questions) ? section.questions : [];
+      questions.forEach((question, questionIndex) => {
+        const questionId = question.id || `question_${questionIndex + 1}`;
+        knownAnswerKeys.add(questionId);
+        knownAnswerKeys.add(`${questionId}__other`);
+      });
+
+      if (exclusions.sections.has(pdfSectionKey(context.slug, sectionId))) return;
+      const visibleQuestions = questions.filter((question, questionIndex) => {
+        const questionId = question.id || `question_${questionIndex + 1}`;
+        return !exclusions.questions.has(pdfQuestionKey(context.slug, questionId));
+      });
+      if (!visibleQuestions.length) return;
+
       body.push([{ content: section.title || 'Sección', colSpan: 2, styles: sectionRowStyles }]);
-      (section.questions || []).forEach(question => {
-        knownAnswerKeys.add(question.id);
-        knownAnswerKeys.add(`${question.id}__other`);
-        const value = response.answers?.[question.id];
-        const other = response.answers?.[`${question.id}__other`];
+      visibleQuestions.forEach((question, questionIndex) => {
+        const questionId = question.id || `question_${questionIndex + 1}`;
+        const value = response.answers?.[questionId];
+        const other = response.answers?.[`${questionId}__other`];
         const answer = [
           U.answerLabel(question, value),
           other ? `Otro: ${other}` : ''
         ].filter(Boolean).join(' · ') || '—';
-        body.push([question.label || question.id, answer]);
+        body.push([question.label || questionId, answer]);
       });
     });
 
     if (!sections.length && config) {
-      U.allQuestions(config).forEach(question => {
-        knownAnswerKeys.add(question.id);
-        knownAnswerKeys.add(`${question.id}__other`);
-        const value = response.answers?.[question.id];
-        const other = response.answers?.[`${question.id}__other`];
+      U.allQuestions(config).forEach((question, questionIndex) => {
+        const questionId = question.id || `question_${questionIndex + 1}`;
+        knownAnswerKeys.add(questionId);
+        knownAnswerKeys.add(`${questionId}__other`);
+        if (exclusions.questions.has(pdfQuestionKey(context.slug, questionId))) return;
+        const value = response.answers?.[questionId];
+        const other = response.answers?.[`${questionId}__other`];
         const answer = [
           U.answerLabel(question, value),
           other ? `Otro: ${other}` : ''
         ].filter(Boolean).join(' · ') || '—';
-        body.push([question.label || question.id, answer]);
+        body.push([question.label || questionId, answer]);
       });
     }
 
     const extraAnswers = Object.entries(response.answers || {}).filter(([key]) => !knownAnswerKeys.has(key));
-    if (extraAnswers.length) {
+    if (extraAnswers.length && !exclusions.hideExtraAnswers) {
       body.push([{ content: config ? 'Otros datos almacenados' : 'Datos almacenados', colSpan: 2, styles: sectionRowStyles }]);
       extraAnswers.forEach(([key, value]) => body.push([key, formatRawAnswer(value)]));
     }
 
     doc.autoTable({
-      startY: headingY + 16,
+      startY: Math.max(headingY + 10, metaY + 3),
       head: [['Pregunta', 'Respuesta']],
       body,
       theme: 'grid',
@@ -1088,11 +1363,10 @@ function exportPdf() {
         if (data.pageNumber <= 1) return;
         doc.setFontSize(8.5);
         doc.setTextColor(90, 100, 112);
-        doc.text(
-          `Respuesta ${responseIndex + 1} de ${filteredResponses.length} · ${context.name}`,
-          marginX,
-          10
-        );
+        const continuation = exclusions.responseFields.has('segment')
+          ? `Respuesta ${responseIndex + 1} de ${filteredResponses.length}`
+          : `Respuesta ${responseIndex + 1} de ${filteredResponses.length} · ${context.name}`;
+        doc.text(continuation, marginX, 10);
       }
     });
   });
@@ -1106,9 +1380,10 @@ function exportPdf() {
     doc.text(`Página ${pageNumber} de ${totalPages}`, pageWidth - marginX, pageHeight - 7, { align: 'right' });
   }
 
+  const personalized = exclusions.responseFields.size || exclusions.sections.size || exclusions.questions.size || exclusions.hideExtraAnswers;
   const filename = global
-    ? `informe_global_todos_los_segmentos_${dateSlug()}.pdf`
-    : `informe_completo_${activeRecord.segment_slug}_${dateSlug()}.pdf`;
+    ? `${personalized ? 'informe_global_filtrado' : 'informe_global_todos_los_segmentos'}_${dateSlug()}.pdf`
+    : `${personalized ? 'informe_filtrado' : 'informe_completo'}_${activeRecord.segment_slug}_${dateSlug()}.pdf`;
   doc.save(filename);
 }
 

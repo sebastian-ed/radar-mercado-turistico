@@ -206,6 +206,57 @@
     </div></div>
   </div>
 
+  <div class="modal fade" id="pdfExportModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title h5 mb-1">Configurar PDF</h2>
+          <p class="small text-secondary mb-0">Elegí qué información querés omitir. La selección se aplica a todas las respuestas incluidas en esta exportación.</p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="pdf-export-toolbar mb-3">
+          <div class="row g-2 align-items-end">
+            <div class="col-lg-5">
+              <label class="form-label small mb-1" for="pdfFieldSearch">Buscar sección o pregunta</label>
+              <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-search"></i></span>
+                <input id="pdfFieldSearch" class="form-control" placeholder="Ej. presupuesto, contacto, inversión...">
+              </div>
+            </div>
+            <div class="col-lg-7">
+              <div class="d-flex flex-wrap gap-2 justify-content-lg-end">
+                <button id="pdfHideContactBtn" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-person-lock me-1"></i>Ocultar contacto</button>
+                <button id="pdfHideEconomicBtn" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-cash-stack me-1"></i>Ocultar presupuesto / datos económicos</button>
+                <button id="pdfShowAllBtn" type="button" class="btn btn-sm btn-outline-secondary">Mostrar todo</button>
+                <button id="pdfHideAllBtn" type="button" class="btn btn-sm btn-outline-secondary">Ocultar todo</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="alert alert-light border small mb-3">
+          <strong>Cómo funciona:</strong> todo lo marcado abajo se <strong>omite</strong> del PDF. Podés marcar una sección completa o preguntas puntuales. No se reemplaza por asteriscos: el dato directamente no se agrega al archivo.
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center gap-3 mb-2">
+          <h3 class="h6 mb-0">Información a ocultar</h3>
+          <span id="pdfSelectionSummary" class="small text-secondary">No se ocultará información.</span>
+        </div>
+        <div id="pdfExportFields"></div>
+        <div id="pdfExportNoMatches" class="empty-inline d-none mt-3">No hay secciones o preguntas que coincidan con la búsqueda.</div>
+      </div>
+      <div class="modal-footer justify-content-between">
+        <button id="pdfDownloadFullBtn" type="button" class="btn btn-outline-secondary"><i class="bi bi-file-earmark-pdf me-1"></i>Descargar PDF completo</button>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button id="pdfDownloadCustomBtn" type="button" class="btn btn-dark"><i class="bi bi-shield-check me-1"></i>Generar PDF con selección</button>
+        </div>
+      </div>
+    </div></div>
+  </div>
+
   <div class="modal fade" id="responseModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
       <div class="modal-header"><div><h2 class="modal-title h5 mb-1">Detalle de respuesta</h2><p id="responseMeta" class="small text-secondary mb-0"></p></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>

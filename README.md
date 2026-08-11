@@ -1,4 +1,4 @@
-# Radar de Mercado Turístico · V9
+# Radar de Mercado Turístico · V10
 
 Plataforma de relevamiento segmentado para identificar problemas, prioridades, soluciones con sentido, viabilidad presupuestaria y miradas sobre el turismo entre diferentes actores del sector.
 
@@ -8,7 +8,8 @@ Plataforma de relevamiento segmentado para identificar problemas, prioridades, s
 - Formularios específicos por segmento.
 - Gestión dinámica de secciones, preguntas y opciones.
 - Base de respuestas centralizada en Supabase.
-- Análisis, filtros, exportación CSV y PDF.
+- Análisis, filtros y exportación CSV.
+- Exportación PDF completa o personalizada, con exclusión de datos de contacto, presupuesto, secciones completas o preguntas puntuales.
 - Comparación de problemas y visión sectorial.
 
 ## Instalación
